@@ -1,9 +1,9 @@
 {
-  "name": "jamesos-jcp",
+  "name": "jamesos-cli-workspace",
   "private": true,
   "license": "GPL-3.0-only",
   "type": "module",
-  "description": "The JamesOS Control Protocol (JCP): its specification, the reference client library and the jamesos command line",
+  "description": "The jamesos command line for JamesOS instruments, with the JamesOS Control Protocol (JCP) it speaks: the specification and the reference client library",
   "engines": {
     "node": ">=24"
   },

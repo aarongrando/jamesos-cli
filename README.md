@@ -1,25 +1,26 @@
-# JamesOS Control Protocol (JCP)
+# JamesOS CLI
 
-JCP lets a program on a computer read and change a [JamesOS](https://github.com/aarongrando/JamesOS)
-instrument while it plays: its sounds, steps, patterns, arrangement and project slots. It runs over the
-instrument's USB MIDI connection as System Exclusive messages. JamesOS 1.0 speaks it on the M-VAVE FM-1 and
-the SMK-37 Pro.
+`jamesos` is a command line for [JamesOS](https://github.com/aarongrando/JamesOS) instruments: it reads and
+changes an instrument while it plays, its sounds, steps, patterns, arrangement and project slots, one musical
+thing per line. It works over the instrument's USB cable with JCP, the JamesOS Control Protocol, which
+JamesOS 1.0 speaks on the M-VAVE FM-1 and the SMK-37 Pro. The protocol and its reference library are part of
+this repository, so other software can use them too.
 
 This repository holds three things:
 
 | Path | What |
 | --- | --- |
-| `spec/PROTOCOL.md` | The specification, version 1: every message, byte by byte, and the rules an instrument keeps. |
-| `packages/core` | `@jamesos/core`, the reference client library for Node 24 or later: the protocol, the command set, and the firmware's own project and session decoders compiled to WebAssembly. |
 | `packages/cli` | `jamesos`, a command line built on the library. One line reads or changes one musical thing. See [its README](packages/cli/README.md). |
+| `packages/core` | `@jamesos/core`, the reference client library for Node 24 or later: the protocol, the command set, and the firmware's own project and session decoders compiled to WebAssembly. |
+| `spec/PROTOCOL.md` | The specification, version 1: every message, byte by byte, and the rules an instrument keeps. |
 
 ## Install the command line
 
 You need [Node.js](https://nodejs.org) 24 or later and git.
 
 ```sh
-git clone https://github.com/aarongrando/jamesos-jcp.git
-cd jamesos-jcp
+git clone https://github.com/aarongrando/jamesos-cli.git
+cd jamesos-cli
 npm install
 npm install -g ./packages/cli
 jamesos --help

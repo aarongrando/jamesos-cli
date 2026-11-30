@@ -1,5 +1,5 @@
 {
-  "name": "jamesos",
+  "name": "jamesos-cli",
   "version": "0.1.0",
   "license": "GPL-3.0-only",
   "description": "Command-line control for JamesOS instruments over the JamesOS Control Protocol",
@@ -18,7 +18,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aarongrando/jamesos-jcp.git",
+    "url": "git+https://github.com/aarongrando/jamesos-cli.git",
     "directory": "packages/cli"
   }
 }
