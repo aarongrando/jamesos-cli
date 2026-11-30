@@ -17,4 +17,4 @@ export { Device, DeviceError } from './device.js';
 export { SimulatedUnit } from './transports/simulated.js';
 export { listPorts, openPort } from './transports/node-midi.js';
 export { Jcp, JcpError, JCP_ID, JCP_ID_BEFORE, encodeJcp, decodeJcp, decodeStep, encodeStep, decodeSong, encodeSong, PAGE, RESULT, CAP, SPARSE_LANES } from './jcp.js';
-export { Unit, openUnit, openTransport, knobValue, filterAlias, ENGINE_SOUND, parseSteps, stepsText, parseSong, songText, parseBlockChange, conditionValue, conditionText, noteName, noteNumber, where, MUTES, muteNames } from './agent.js';
+export { Unit, openUnit, openTransport, withPattern, knobValue, filterAlias, ENGINE_SOUND, parseSteps, stepsText, parseSong, songText, parseBlockChange, conditionValue, conditionText, noteName, noteNumber, where, MUTES, muteNames } from './agent.js';

@@ -105,8 +105,14 @@ a velocity of 100 or a length of one step is left out because it is the default.
 Conditions: a percentage, `FIRST`, `REPEATS`, `FILL`, `NOFILL`, `AFTERHIT`, `AFTERMISS`, `NEIGHBOR`, `ALONE`,
 `1:2` to `8:8`. In a song, passes are counted from the start of each block.
 
-Only the playing pattern can be read or written. `jamesos pattern N` selects another one, which also changes what
-plays. A track's length and speed are the settings `seq.length` and `seq.division`.
+Without `--pattern`, `lane read` and `lane write` work on the playing pattern. `--pattern N` reads or writes
+pattern N instead while another one plays: nothing is selected and what is heard does not change.
+`jamesos summary --pattern N` shows that pattern's steps. A write to a pattern that was never used makes it, with no
+other steps and the playing pattern's track lengths. This needs firmware that has the feature (the command works it
+out); on other firmware `--pattern` works only while the transport is stopped, by selecting the pattern, doing the
+work and selecting the first one back, and is refused while it plays. `jamesos pattern N` selects a pattern, which
+changes what plays. A track's length and speed are the settings `seq.length` and `seq.division`; they belong to
+the playing pattern and cannot be set in another one.
 
 ## Songs
 
@@ -140,8 +146,8 @@ pattern and bar count cannot, and neither can `song write`: stop first.
 - A project has room for roughly 250 to 350 steps in all; chords and conditions take more room. Past that a save
   is refused with STORE FULL.
 - A muted drum lane still uses processing time. To lighten a busy pattern, remove the lane's steps.
-- `jamesos undo` remembers the last 30 changing commands for each instrument. Undoing a lane needs the same
-  pattern to be selected. Undoing a `sound load` puts back the engine and what the load replaced, and leaves the
+- `jamesos undo` remembers the last 30 changing commands for each instrument. Undoing a lane puts the steps back in the
+  pattern they came from, playing or not. Undoing a `sound load` puts back the engine and what the load replaced, and leaves the
   settings a load does not touch as they are now. A kit change is undone by its settings only; load the kit again
   by name if needed.
 - A snapshot holds every setting, the playing pattern's steps, the song and the mutes. It does not hold the other

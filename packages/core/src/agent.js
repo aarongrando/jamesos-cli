@@ -4,7 +4,7 @@
 // panel positions of JCP version 1, a compact text notation for steps, and a whole-project summary in few requests.
 // Tracks are numbered as on the panel: 1..3 synth tracks, 4 the drum kit with lanes 1..4.
 import { readFileSync } from 'node:fs';
-import { Jcp, PAGE, RESULT, SPARSE_LANES } from './jcp.js';
+import { Jcp, PAGE, RESULT, SPARSE_LANES, CAP } from './jcp.js';
 import { Device } from './device.js';
 
 const TABLE = JSON.parse(readFileSync(new URL('./names.json', import.meta.url))), NAMES = TABLE.names;
@@ -239,20 +239,29 @@ export class Unit {
     return found;
   }
 
-  /** Steps of the playing pattern for every lane, as text. */
-  async stepsAll() {
-    const sp = await this.jcp.stepsSparse();
+  /** The steps that are on, for the lanes chosen (SPARSE_LANES indexes): of the playing pattern, or of `pattern`
+   *  (1..11) while another plays. A pattern never used has none. */
+  async stepsOf(lanes = [0, 1, 2, 3, 4, 5, 6], pattern) {
+    if (pattern !== undefined && !((await this.jcp.patternInfo()).used >> (pattern - 1) & 1)) return Object.fromEntries(lanes.map(k => [k, []]));
+    return withPattern(this.jcp, pattern, { write: false }, p => this.jcp.stepsSparse(lanes, p));
+  }
+  /** Steps of the playing pattern, or of `pattern` (1..11), for every lane, as text. */
+  async stepsAll(pattern) {
+    const sp = await this.stepsOf(undefined, pattern);
     const label = k => k < 3 ? `T${k + 1}` : `D${k - 2}`;
     return SPARSE_LANES.map((_, k) => sp[k].length ? `${label(k)}: ${stepsText(sp[k], k >= 3)}` : null).filter(Boolean);
   }
-  /** Replace (or add to) one lane of the playing pattern. */
-  async writeSteps(track, lane, text, { clear = true } = {}) {
+  /** Replace (or add to) one lane of the playing pattern, or of `pattern` (1..11) while another plays. */
+  async writeSteps(track, lane, text, { clear = true, pattern } = {}) {
     const [t, l] = where(track, lane), drum = t === 3, steps = parseSteps(text, drum);
-    const full = clear ? Array.from({ length: 64 }, () => ({ on: false })) : null;
-    if (full) { for (const s of steps) full[s.i] = s; const r = await this.jcp.stepsWrite(t, l, 0, full); const bad = r.filter(x => x !== 'ok').length; return { written: steps.length, refused: bad }; }
-    const k = t < 3 ? t : 3 + l, had = new Set((await this.jcp.stepsSparse([k]))[k].map(x => x.i));
-    let refused = 0; for (const s of steps) { const r = await this.jcp.stepsWrite(t, l, s.i, [s]); refused += r[0] !== 'ok'; }
-    return { written: steps.length, refused, replaced: steps.filter(x => had.has(x.i)).map(x => x.i + 1) };   // a step holds one note or hit
+    return withPattern(this.jcp, pattern, { write: true }, async p => {
+      const full = clear ? Array.from({ length: 64 }, () => ({ on: false })) : null;
+      if (full) { for (const s of steps) full[s.i] = s; const r = await this.jcp.stepsWrite(t, l, 0, full, p); const bad = r.filter(x => x !== 'ok').length; return { written: steps.length, refused: bad }; }
+      const k = t < 3 ? t : 3 + l, used = p === undefined || ((await this.jcp.patternInfo()).used >> p & 1);
+      const had = new Set(used ? (await this.jcp.stepsSparse([k], p))[k].map(x => x.i) : []);
+      let refused = 0; for (const s of steps) { const r = await this.jcp.stepsWrite(t, l, s.i, [s], p); refused += r[0] !== 'ok'; }
+      return { written: steps.length, refused, replaced: steps.filter(x => had.has(x.i)).map(x => x.i + 1) };   // a step holds one note or hit
+    });
   }
 
   // ---- status, song, mix, projects: what the CLI and the MCP server both offer ----
@@ -303,7 +312,7 @@ export class Unit {
   async stop() { await this.jcp.transport(false); }
   async selectPattern(n) { await this.jcp.patternSelect(n - 1); }
   /** Save the live project to a slot (1..12). Writes flash; callers must only do this when the person asked. */
-  async projectSave(slot, name = '') { return this.jcp.projectSave(slot - 1, name); }
+  async projectSave(slot, name = '', options = {}) { return this.jcp.projectSave(slot - 1, name, options); }
   async projectLoad(slot) { return this.jcp.projectLoad(slot - 1); }
 
   // ---- going back: what a change is about to replace, and putting it back ----
@@ -350,8 +359,8 @@ export class Unit {
     const r = await this.jcp.knobGetMany(addresses, { text: false });
     return addresses.map((a, i) => r[i].value === null ? null : [...a, r[i].value]).filter(Boolean);
   }
-  async #lane(k) {                                                   // a lane's 64 steps, the empty ones too
-    const on = (await this.jcp.stepsSparse([k]))[k], full = Array.from({ length: 64 }, () => ({ on: false }));
+  async #lane(k, pattern) {                                          // a lane's 64 steps, the empty ones too; pattern 1..11 or the playing one
+    const on = (await this.stepsOf([k], pattern))[k], full = Array.from({ length: 64 }, () => ({ on: false }));
     for (const { i, ...step } of on) full[i] = step;
     return full;
   }
@@ -361,7 +370,7 @@ export class Unit {
     const pattern = (await this.jcp.patternInfo().catch(() => ({ active: 0 }))).active;
     if (change.kind === 'settings') return { kind: 'settings', items: await this.#values(change.names.map(nm => { const a = this.address(nm, change.track ?? 1, change.lane); return [a.t, a.l, a.page, a.screen, a.knob]; })) };
     if (change.kind === 'sound') { const [t] = where(change.track); return { kind: 'sound', load: true, track: change.track, engine: (await this.jcp.title(t, PAGE.HOME, 0)).title, items: await this.#values(this.soundAddresses(change.track)) }; }
-    if (change.kind === 'lane') { const [t, l] = where(change.track, change.lane), k = t < 3 ? t : 3 + l; return { kind: 'lane', pattern, k, steps: await this.#lane(k) }; }
+    if (change.kind === 'lane') { const [t, l] = where(change.track, change.lane), k = t < 3 ? t : 3 + l; return { kind: 'lane', pattern: change.pattern ? change.pattern - 1 : pattern, k, steps: await this.#lane(k, change.pattern) }; }
     if (change.kind === 'song') { const { song, blocks } = await this.songRead(); return { kind: 'song', song, blocks }; }
     if (change.kind === 'block') { const { song, blocks } = await this.songRead(); return change.list ? { kind: 'song', song, blocks } : { kind: 'block', block: change.block, settings: blocks[change.block - 1] ?? {} }; }
     if (change.kind === 'mix') return { kind: 'mix', mix: await this.jcp.mix() };
@@ -378,9 +387,8 @@ export class Unit {
       return `track ${entry.track} back on ${entry.engine} with its ${entry.items.length} ${entry.load ? 'sound ' : ''}settings` + (t === 3 && entry.load ? ' (the kit itself is not reloaded: load it again by name if it changed)' : '');
     }
     if (entry.kind === 'lane') {
-      const active = (await this.jcp.patternInfo().catch(() => ({ active: 0 }))).active;
-      if (active !== entry.pattern) throw new Error(`those steps belong to pattern ${entry.pattern + 1}; select it first (jamesos pattern ${entry.pattern + 1})`);
-      const [t, l] = SPARSE_LANES[entry.k]; const r = await this.jcp.stepsWrite(t, l, 0, entry.steps);
+      const [t, l] = SPARSE_LANES[entry.k];                          // the steps go back to their own pattern, playing or not
+      const r = await withPattern(this.jcp, entry.pattern + 1, { write: true }, p => this.jcp.stepsWrite(t, l, 0, entry.steps, p));
       return `${entry.k < 3 ? `track ${entry.k + 1}` : `drum lane ${entry.k - 2}`} of pattern ${entry.pattern + 1} put back (${entry.steps.filter(x => x.on).length} steps)${r.some(x => x !== 'ok') ? ', some steps refused' : ''}`;
     }
     if (entry.kind === 'song') {
@@ -416,8 +424,9 @@ export class Unit {
     return done;
   }
 
-  /** The whole project as compact text: a few batched requests. */
-  async summary() {
+  /** The whole project as compact text: a few batched requests. With `pattern` (1..11) the steps shown are that
+   *  pattern's, not the active one's (the settings are the live ones either way). */
+  async summary({ pattern } = {}) {
     const st = await this.jcp.state(), pi = await this.jcp.patternInfo();
     const song = await this.jcp.songRead(), blocks = this.jcp.can(0x80000) ? await this.jcp.blocksRead() : [];
     const mix = await this.jcp.mix().catch(() => null), modes = await this.jcp.modes().catch(() => null);
@@ -450,13 +459,59 @@ export class Unit {
       parts.push(`seq ${v['seq.length']} at ${v['seq.division']}`);
       lines.push(parts.join(' · '));
     }
-    lines.push(`steps of pattern ${pi.active + 1}:`, ...(await this.stepsAll()).map(s => '  ' + s));
+    if (pattern === undefined || pattern - 1 === pi.active) lines.push(`steps of pattern ${pi.active + 1}:`, ...(await this.stepsAll()).map(s => '  ' + s));
+    else if (!(pi.used >> (pattern - 1) & 1)) lines.push(`pattern ${pattern} has never been used: no steps`);
+    else {
+      const about = this.jcp.can(CAP.ANY_PATTERN) ? (await this.jcp.patternInfo(pattern - 1).catch(() => ({}))).about : null;
+      lines.push(`steps of pattern ${pattern} (not the active one${about ? `; track lengths ${about.lengths.join('/')}` : ''}):`, ...(await this.stepsAll(pattern)).map(s => '  ' + s));
+    }
     if (song.blocks.length) {
       lines.push(`song (${song.songMode ? 'SONG' : 'PATTERN'} mode, ${song.loopAtEnd ? 'loops at end' : 'stops at end'}): ${songText(song, blocks)}`);
       if (song.loops.length) lines.push('loops: ' + song.loops.map(l => `blocks ${l.first + 1}-${l.last + 1} ×${l.repeats}`).join(', '));
     }
     return lines.join('\n');
   }
+}
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+/** Run `fn` on a pattern's steps. `pattern` is 1..11, or undefined for the playing one; `fn(p)` gets what the
+ *  Jcp step methods take as their pattern (0..10, or undefined for the live pattern).
+ *  - Firmware with capability 0x1000000: the pattern is reached where it is, while another plays. 'busy' (a pattern
+ *    switch is waiting for the bar line) is retried for up to `patience` ms.
+ *  - Older firmware reaches only the playing pattern. Stopped: the pattern is selected, `fn` runs, the pattern
+ *    that was selected is selected again. Playing: an error, because selecting would change what is heard.
+ *    A read never selects a pattern that was never used (selecting would make it): that is an error.
+ *    A write to one makes it empty first, as the newer firmware does. */
+export async function withPattern(jcp, pattern, { write = false, patience = 8000 } = {}, fn) {
+  if (pattern === undefined || pattern === null) return fn(undefined);
+  if (!Number.isInteger(pattern) || pattern < 1 || pattern > 11) throw new Error('pattern must be 1..11');
+  const p = pattern - 1;
+  if (jcp.can(CAP.ANY_PATTERN)) {
+    for (const until = Date.now() + patience; ;) {
+      try { return await fn(p); }
+      catch (e) {
+        if (e?.code === 'not available') throw new Error(`pattern ${pattern} has never been used: it has no steps`);
+        if (e?.code === 'full') throw new Error(`the unit's pattern store is full: pattern ${pattern} was not changed (remove steps from a pattern that is not playing, or select pattern ${pattern} and edit it there)`);
+        if (e?.code !== 'busy' || Date.now() >= until) throw e?.code === 'busy' ? new Error(`pattern ${pattern} is busy (a pattern switch is waiting for the bar line, a step is held, or a project is loading or saving); try again`) : e;
+        await pause(60);
+      }
+    }
+  }
+  const info = await jcp.patternInfo();
+  if (info.active === p && info.queued === null) return fn(undefined);
+  const used = (info.used >> p & 1) !== 0;
+  if (!write && !used) throw new Error(`pattern ${pattern} has never been used: it has no steps`);
+  if ((await jcp.state()).playing)
+    throw new Error(`this firmware reaches only the playing pattern's steps, and the transport is running: stop it first, or select the pattern (jamesos pattern ${pattern}), which changes what plays`);
+  const select = async to => {
+    await jcp.patternSelect(to);
+    for (let i = 0; i < 50; ++i) { if ((await jcp.patternInfo()).active === to) return; await pause(20); }
+    throw new Error(`the unit did not select pattern ${to + 1}`);
+  };
+  await select(p);
+  try {
+    if (!used) for (const [t, l] of SPARSE_LANES) await jcp.stepsWrite(t, l, 0, Array.from({ length: 64 }, () => ({ on: false })));   // selecting made it a copy
+    return await fn(undefined);
+  } finally { await select(info.active); }
 }
 export { PAGE, RESULT };
 /** A transport by name: a MIDI port, `emu:PATH` or `http://127.0.0.1:PORT`. */

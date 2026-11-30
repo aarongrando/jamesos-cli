@@ -15,7 +15,7 @@ const keep = j => { mkdirSync(join(JOURNAL, '..'), { recursive: true }); writeFi
 
 export const AGENT_HELP = `
 Playing and editing (plain text out; add --json for JSON):
-  jamesos summary                       the whole project: tempo, effects, every track, the playing pattern's
+  jamesos summary [--pattern N]         the whole project: tempo, effects, every track, the playing pattern's
                                         steps and the song, in one read
   jamesos status                        playing or stopped, tempo, pattern, song block
   jamesos names [FILTER]                setting names for get and set, with ranges and choices
@@ -23,11 +23,15 @@ Playing and editing (plain text out; add --json for JSON):
   jamesos set NAME=VALUE... [--track N] set settings by name; numbers, or a choice's text ("lfo1.target=FILTER FREQUENCY")
   jamesos sounds                        the sound bank and kits, numbered
   jamesos sound load NAME|NUMBER --track N
-  jamesos lane read [--track N [--lane N]]
+  jamesos lane read [--track N [--lane N]] [--pattern N]
                                         steps in notation; without --track, every lane of the playing pattern
-  jamesos lane write --track N [--lane N] "NOTATION" [--add]
+  jamesos lane write --track N [--lane N] "NOTATION" [--add] [--pattern N]
                                         replace a lane (or with --add, add to it) in the playing pattern
-  jamesos pattern N                     select pattern N (what plays and what lane read/write use)
+                                        --pattern N: pattern N's steps instead, while another pattern plays; a
+                                        write makes a pattern that was never used. Firmware without this
+                                        (capability 0x1000000) does it only with the transport stopped, by
+                                        selecting the pattern and selecting the first one back
+  jamesos pattern N                     select pattern N (what plays, and what lane read/write use without --pattern)
   jamesos song read
   jamesos song write "SONG" [--loop-at-end] [--pattern-mode]
   jamesos block N                       one block of the song, in song notation, with its bars
@@ -43,7 +47,7 @@ Playing and editing (plain text out; add --json for JSON):
   jamesos snapshot restore FILE [--track N]
                                         put a snapshot back on the unit, or only one track's sound and settings
                                         (undo takes you back again)
-  jamesos project save SLOT [--name NAME] --yes
+  jamesos project save SLOT [--name NAME] --yes [--replace-used]
   jamesos project load SLOT --yes       both write the unit's flash; load discards unsaved edits
   jamesos guide                         how to use all this, written for an AI agent (and readable by people)
 
@@ -73,12 +77,14 @@ export function prepareAgentCommand(a) {
   const lane = a.lane === undefined ? undefined : int(a.lane, '--lane', 1, 4);
   if (lane !== undefined && track !== 4) throw new Error('--lane is for the drum kit (--track 4)');
   const out = (text, json) => (a.json ? json : text);
+  const pattern = a.pattern === undefined ? undefined : int(a.pattern, '--pattern', 1, 11);
+  if (pattern !== undefined && !(command === 'summary' || (command === 'lane' && (sub === 'read' || sub === 'write')))) throw new Error('--pattern is for lane read, lane write, steps read, steps write and summary');
 
   if (command === 'names') return { offline: true, run: () => {
     const all = Object.entries(Unit.names()).filter(([k]) => !sub || k.includes(sub));
     return out(all.map(([k, v]) => { const at = v.synth ?? v.kit; return `${k}  ${at.low}..${at.high}${at.choices ? '  ' + at.choices.join('|') : at.texts ? `  "${at.texts[at.low]}" .. "${at.texts[at.high]}"` : ''}`; }).join('\n') || `no setting name contains "${sub}"`, Object.fromEntries(all.map(([k, v]) => [k, { scope: v.scope, ...(v.synth ?? v.kit), texts: undefined }])));
   } };
-  if (command === 'summary') return { run: async u => out(await u.summary(), { summary: await u.summary() }) };
+  if (command === 'summary') return { run: async u => { const s = await u.summary({ pattern }); return out(s, { summary: s }); } };
   if (command === 'status') return { run: async u => out(await u.status(), await u.jcp.state()) };
   if (command === 'get') {
     const names = [sub, ...rest].filter(Boolean); if (!names.length) throw new Error('usage: jamesos get NAME... [--track N]');
@@ -106,16 +112,16 @@ export function prepareAgentCommand(a) {
   }
   if (command === 'lane') {
     if (sub === 'read') return { run: async u => {
-      const all = await u.jcp.stepsSparse(), label = k => k < 3 ? `T${k + 1}` : `D${k - 2}`;
+      const all = await u.stepsOf(undefined, pattern), label = k => k < 3 ? `T${k + 1}` : `D${k - 2}`;
       const pick = track === undefined ? SPARSE_LANES.map((_, k) => k) : [track < 4 ? track - 1 : 3 + (lane ?? 1) - 1];
       const text = pick.filter(k => all[k].length || track !== undefined).map(k => `${label(k)}: ${stepsTextOf(all[k], k >= 3)}`).join('\n');
       return out(text || '(no steps on)', Object.fromEntries(pick.map(k => [label(k), all[k]])));
     } };
     if (sub === 'write') {
-      if (!track || rest.length !== 1) throw new Error('usage: jamesos lane write --track N [--lane N] "NOTATION" [--add]');
+      if (!track || rest.length !== 1) throw new Error('usage: jamesos lane write --track N [--lane N] "NOTATION" [--add] [--pattern N]');
       parseStepsOf(rest[0], track === 4);                                     // bad notation fails before MIDI opens
-      return { change: { kind: 'lane', track, lane }, label: `lane write${a.add ? ' --add' : ''} (track ${track}${lane ? ` lane ${lane}` : ''})`,
-        run: async u => { const r = await u.writeSteps(track, lane, rest[0], { clear: !a.add }); return out(`${r.written} step${r.written === 1 ? '' : 's'} written${r.replaced?.length ? ` (replaced what was on step${r.replaced.length === 1 ? '' : 's'} ${r.replaced.join(', ')}: a step holds one note or hit)` : ''}${r.refused ? `, ${r.refused} refused (bad note, chord or condition)` : ''}`, r); } };
+      return { change: { kind: 'lane', track, lane, pattern }, label: `lane write${a.add ? ' --add' : ''} (track ${track}${lane ? ` lane ${lane}` : ''}${pattern ? `, pattern ${pattern}` : ''})`,
+        run: async u => { const r = await u.writeSteps(track, lane, rest[0], { clear: !a.add, pattern }); return out(`${r.written} step${r.written === 1 ? '' : 's'} written${r.replaced?.length ? ` (replaced what was on step${r.replaced.length === 1 ? '' : 's'} ${r.replaced.join(', ')}: a step holds one note or hit)` : ''}${r.refused ? `, ${r.refused} refused (bad note, chord or condition)` : ''}`, r); } };
     }
     throw new Error('lane must be read or write');
   }
@@ -176,7 +182,15 @@ export function prepareAgentCommand(a) {
     const slot = int(rest[0], 'slot', 1, 12);
     if (!a.yes) throw new Error(`project ${sub} writes the unit's flash${sub === 'load' ? ' and discards unsaved edits' : ''}; add --yes when that is what you want`);
     return { run: async u => {
-      if (sub === 'save') { await u.projectSave(slot, a.name ?? ''); return out(`saved to slot ${slot}`, { saved: slot }); }
+      if (sub === 'save') {
+        try { await u.projectSave(slot, a.name ?? '', { replace: !!a['replace-used'] }); }
+        catch (e) {
+          if (/USED DATA|OLD FORMAT/.test(e?.message ?? '') && !a['replace-used'])
+            throw new Error(`slot ${slot} holds data this firmware cannot read (${/OLD FORMAT/.test(e.message) ? 'an older project format' : 'USED DATA'}); saving replaces it for good. Add --replace-used when that is what you want`);
+          throw e;
+        }
+        return out(`saved to slot ${slot}`, { saved: slot });
+      }
       await u.projectLoad(slot); return out(`slot ${slot} loaded`, { loaded: slot });
     } };
   }

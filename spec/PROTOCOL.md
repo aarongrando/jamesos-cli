@@ -12,6 +12,12 @@ KNOB_GET_MANY / KNOB_SET_MANY (6.4), STEPS_SPARSE (7.3), SESSION_READ (7.7), and
 cleared. Each is announced by a capability bit (5.2); a client checks the bit and falls back to the older
 commands, which every build still answers.
 
+**Steps of any pattern (30 Nov 2026), capability bit 24:** STEPS_READ, STEPS_WRITE and STEPS_SPARSE take a pattern
+number, and PATTERN_INFO describes one pattern (7.3, 7.4), so a client can read and change a pattern while another
+plays. In JamesOS `v1.0-rc` from commit `fca06e5` (30 Nov 2026) and its WebAssembly build, for JamesOS 1.0;
+first on instruments in test builds 3531 (FM-1) and 3532 (SMK-37 Pro). A client checks the bit and
+otherwise selects the pattern (7.4).
+
 The design for the next version (stable parameter numbers from a registry, DESCRIBE/GET/SET, change events,
 several clients, live chords) is not published yet. Nothing in it is promised by version 1.
 
@@ -129,12 +135,12 @@ Every reply body starts with a result byte.
 | 2 | BAD_LENGTH | Body length wrong for the command |
 | 3 | BAD_ARGUMENT | A field out of range: track, lane, page, screen, knob, step, count, pattern, block, slot, name character, an invalid chord |
 | 4..5 | (reserved) | NO_SESSION, NOT_CONTROLLER: not used in version 1 |
-| 6 | BUSY | A step is held or edited by hand, the SAVE menu is open, or the change could not be made safely now (retry) |
+| 6 | BUSY | A step is held or edited by hand, the SAVE menu is open, or the change could not be made safely now (retry). Steps of a pattern that is not playing (7.3): a pattern switch is queued or under way, or a project is being loaded or saved |
 | 7 | PLAYER_ACTIVE | PROJECT_LOAD / PROJECT_SAVE while the transport runs |
 | 8 | NOT_ALLOWED | KNOB_SET could not reach the asked value (reply still gives the kept value); TRANSPORT while external clock is on, or a song start in PATTERN mode; a SONG_WRITE record that breaks a rule; a project load or save the SAVE menu refused (with its message) |
-| 9 | NOT_AVAILABLE | The addressed knob has no setting for this track now (KNOB_GET/SET); MODES for a switch this product lacks |
+| 9 | NOT_AVAILABLE | The addressed knob has no setting for this track now (KNOB_GET/SET); MODES for a switch this product lacks; reading the steps of a pattern that was never used |
 | 10 | UNSUPPORTED | TRANSPORT with a block on a build without the arranger |
-| 11 | FULL | PATTERN_SELECT: the pattern store cannot take the pattern being left |
+| 11 | FULL | PATTERN_SELECT: the pattern store cannot take the pattern being left. STEPS_WRITE to a pattern that is not playing: the store cannot take the changed pattern, and nothing changed |
 
 ## 5. HELLO, limits and capabilities
 
@@ -192,8 +198,9 @@ Reply after the result byte:
 | 21 | 0x200000 | KNOB_GET_MANY, KNOB_SET_MANY (6.4) |
 | 22 | 0x400000 | STEPS_SPARSE, streamed (7.3, 2.4) |
 | 23 | 0x800000 | PING carries the dropped-request and lost-reply counters (7.1) |
+| 24 | 0x1000000 | Steps of any pattern: the pattern byte of STEPS_READ, STEPS_WRITE and STEPS_SPARSE, and PATTERN_INFO with a pattern (7.3, 7.4). JamesOS 1.0; first in test builds 3531 (FM-1) and 3532 (SMK-37 Pro) |
 
-Build 3506 answers 0x1FF3BD; build 3507 answers 0xFFF13D. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
+Build 3506 answers 0x1FF3BD; build 3507 answers 0xFFF13D; with bit 24 it is 0x1FFF13D. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
 projects: PROJECT_LOAD answers NOT_ALLOWED.
 
 ## 6. Settings by panel position
@@ -322,25 +329,58 @@ on the SMK-37 Pro only.
 
 | Cmd | Name | Request | Reply | Client |
 | --- | --- | --- | --- | --- |
-| 0x30 | STEPS_READ | track, lane (0 for synths), first step 0..63, count 1..11 | count, then count step records (8.1) | `stepsRead(t, lane, total)` |
-| 0x31 | STEPS_WRITE | track, lane, first step, count 1..50, then count records | count, then one result byte per step | `stepsWrite(t, lane, first, steps)` |
+| 0x30 | STEPS_READ | track, lane (0 for synths), first step 0..63, count 1..11; with capability 0x1000000 optionally a fifth byte, the pattern 0..10 (255 = the playing one) | count, then count step records (8.1) | `stepsRead(t, lane, total, pattern?)` |
+| 0x31 | STEPS_WRITE | track, lane, first step, count 1..50, then count records; with capability 0x1000000 optionally one more byte after the last record, the pattern 0..10 (255 = the playing one) | count, then one result byte per step | `stepsWrite(t, lane, first, steps, pattern?)` |
+| 0x36 | STEPS_SPARSE | pattern (255 = the playing one; 0..10 with capability 0x1000000, without it another pattern answers BAD_ARGUMENT), lane mask (bit 0..2 tracks 1..3, bit 3..6 drum lanes 1..4), first lane 0..6, first step 0..63 | streamed (2.4): per part, flags (bit 0: more parts follow), part number, then entries of lane (0..6), step, and the 10-byte step record (8.1), nine to a part; only steps that are on, in lane then step order | `stepsSparse(lanes, pattern?)` (capability 0x400000) |
 
-| 0x36 | STEPS_SPARSE | pattern (255 = the playing one; another pattern answers BAD_ARGUMENT), lane mask (bit 0..2 tracks 1..3, bit 3..6 drum lanes 1..4), first lane 0..6, first step 0..63 | streamed (2.4): per part, flags (bit 0: more parts follow), part number, then entries of lane (0..6), step, and the 10-byte step record (8.1), nine to a part; only steps that are on, in lane then step order | `stepsSparse(lanes)` (capability 0x400000) |
+Without a pattern byte, steps are read from and written to **the pattern that is playing**, or when stopped the
+one selected, as the panel does. STEPS_WRITE answers BUSY as a whole while the player's hands are on a step;
+otherwise each step has its own result, so one bad step does not stop the others.
 
-Steps are read from and written to **the pattern that is playing**, or when stopped the one selected, as the
-panel does. The other patterns are kept compressed and are not reachable: to edit one, select it with
-PATTERN_SELECT (which changes what plays), or edit a project file. STEPS_WRITE answers BUSY as a whole while the
-player's hands are on a step; otherwise each step has its own result, so one bad step does not stop the others.
+**Steps of a pattern that is not playing (capability 0x1000000).** The other patterns are kept compressed in the
+instrument's pattern store. With a pattern byte the instrument decodes that pattern, reads or changes the steps
+there, and for a change stores it again. The playing pattern is not touched and goes on playing; nothing is
+selected and the panel does not move. Naming the playing pattern by its number is the same as leaving the byte
+out. Firmware without the capability answers BAD_LENGTH to the longer STEPS_READ and STEPS_WRITE and
+BAD_ARGUMENT to another pattern in STEPS_SPARSE; there a client selects the pattern (7.4), which changes what
+plays.
+
+- **BUSY** while a pattern switch is queued or under way (from the panel, PATTERN_SELECT, a chain or the song's
+  next block: it lasts until the bar line; while such a switch waits, the pattern that is still playing also
+  answers BUSY when named by its number), while a project load or save holds the store, after a pattern-clock
+  fault until the instrument has reset it, and for a write while a hand is on a step or the SAVE menu is open.
+  A client asks again. A STEPS_SPARSE stream that a switch overtakes ends with a part whose result is BUSY.
+- **NOT_AVAILABLE** for reading a pattern that was never used (PATTERN_INFO's used bits tell).
+- **A write makes a pattern that was never used**, when at least one of its steps is taken: no other steps, and
+  the track lengths and speeds of the pattern playing at that moment. (Selecting an unused pattern on the panel
+  makes it a copy of the one being left; a write does not copy.)
+- **FULL** when the pattern store cannot take the changed pattern: the reply is the result byte alone and the
+  pattern is as it was. A write to a pattern that is not playing may fill the store only up to its size less the
+  room a later pattern switch needs (PATTERN_INFO with a pattern gives both numbers; 4,097 of 8,432 bytes on the
+  FM-1 and the SMK-37 Pro). A write that does not make the stored pattern larger is always taken. The store can
+  already be fuller than that through the panel; then only such writes are taken.
+- Step results are the ones of the playing pattern: the same request gives the same pattern either way.
+- Track lengths and speeds of a stored pattern cannot be set (they are the SEQ settings of the playing pattern);
+  PATTERN_INFO reads them. Notices (9) tell only of the playing pattern's steps.
+- Cost: each request decodes the pattern, and a write also encodes it (about 4 KB each way), so read a whole
+  pattern with one STEPS_SPARSE and write a lane with one STEPS_WRITE. Measured on the FM-1 (test build 3531, 30
+  Nov 2026, while playing): a STEPS_READ of 11 steps answers in 6.6 ms against 2.9 ms for the playing pattern, a
+  STEPS_WRITE in about 28 ms (35 ms at most), a whole pattern of 97 steps by STEPS_SPARSE in 62 ms. On the
+  SMK-37 Pro (test build 3532) the same while stopped; while playing one run gave 21 ms for the read and 64 ms
+  (98 ms at most) for the write. A client waits at least 200 ms for a stored write's reply before asking again. The audio load did not change (no
+  overruns in 6 s of continuous stored reads or writes).
 
 ### 7.4 Patterns and transport
 
 | Cmd | Name | Request | Reply | Client |
 | --- | --- | --- | --- | --- |
 | 0x33 | PATTERN_SELECT | pattern 0..10 | none; FULL if the store cannot take the pattern being left | `patternSelect()` |
-| 0x34 | PATTERN_INFO | none | active, queued (255 none), used u16 (a bit per pattern) | `patternInfo()` |
+| 0x34 | PATTERN_INFO | none; or with capability 0x1000000 a pattern 0..10 | active, queued (255 none), used u16 (a bit per pattern); with a pattern, also: used (0 or 1), four track lengths in steps, four track speeds (the SEQ speed setting's number), bytes in the pattern store u16, the most a stored write may bring it to u16 (18 bytes in all; lengths and speeds are 0 for a pattern never used) | `patternInfo(pattern?)` |
 | 0x40 | TRANSPORT | 0 stop, 1 start; or 1, block (start the song at that block, capability 0x40000) | none | `transport(start, block?)` |
 
-PATTERN_SELECT does what a pattern key does; PATTERN_INFO shows the active and queued pattern. While a song
+PATTERN_SELECT does what a pattern key does; PATTERN_INFO shows the active and queued pattern. With a pattern
+it also describes that one (BUSY while a switch is queued, as for its steps; firmware without the capability
+ignores the byte and sends the five-byte reply). While a song
 plays it still answers OK, but the song chooses the patterns: a client should not select then.
 TRANSPORT answers NOT_ALLOWED while the instrument follows external MIDI clock. A start at a
 block needs SONG mode (else NOT_ALLOWED) and a stopped transport (else BUSY); the instrument selects that block's
@@ -365,13 +405,16 @@ the playing block applies at once, others when the block next starts.
 | --- | --- | --- | --- | --- |
 | 0x50 | PROJECT_INFO | none | loaded slot + 1 (0 none), slot count (12) | `projectInfo()` |
 | 0x51 | PROJECT_LOAD | slot 0..11 | loaded slot + 1, then the SAVE menu's message z (empty on success) | `projectLoad()` |
-| 0x52 | PROJECT_SAVE | slot 0..11, then a name of 0..12 characters from space, A-Z, 0-9, `-`, `_` | as PROJECT_LOAD | `projectSave(slot, name?)` |
+| 0x52 | PROJECT_SAVE | slot 0..11, plus 0x40 to replace a slot whose data cannot be read; then a name of 0..12 characters from space, A-Z, 0-9, `-`, `_` | as PROJECT_LOAD | `projectSave(slot, name?, { replace })` |
 
 These run the SAVE menu's own load and save, with its checks. The transport must be stopped (else
 PLAYER_ACTIVE). Polyphony is left and sounding notes and effect tails are silenced first, as the SAVE button
 does (BUSY if that cannot be done now). PROJECT_LOAD replaces the live project, so unsaved edits are lost, and it
 writes the working copy to flash. PROJECT_SAVE overwrites the slot; without a name it keeps the slot's name, or
-`SLOT nn` for an empty slot. A refusal answers NOT_ALLOWED with the menu's words (`STORE LOCKED`, `NO PROJECT`,
+`SLOT nn` for an empty slot. A slot that holds data the firmware cannot read (the menu shows `USED DATA` or
+`OLD FORMAT`) is not saved over by a plain request: it answers NOT_ALLOWED with those words, as the menu asks
+OVERWRITE? first. Adding 0x40 to the slot byte replaces it (JamesOS 1.0; builds up to 3530 answer BAD_ARGUMENT to
+the flag and save over such a slot without it). A refusal answers NOT_ALLOWED with the menu's words (`STORE LOCKED`, `NO PROJECT`,
 `STORE FULL`, ...). Each takes seconds: a client waits up to 12 s for the reply and may repeat the request, which
 loads or saves the same thing again.
 
@@ -476,8 +519,10 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
 ## 11. Known gaps in version 1
 
 1. **Positions, not names** (6.1). Scripts break when a release moves a setting. Version 2 adds stable names.
-2. **Only the playing pattern's steps are reachable** (7.3). Adding an optional pattern number to STEPS_READ and
-   STEPS_WRITE would let an editor work on all eleven without changing what plays.
+2. **Only the playing pattern's steps are reachable** (7.3) on every instrument build so far. Capability 0x1000000
+   closes this for steps: any of the eleven patterns can be read and written while another plays. Still not
+   reachable in a pattern that is not playing: its track lengths and speeds (read only, through PATTERN_INFO),
+   and notices of its changes.
 3. **Capability bits 7, 8, 9 are set without commands** on builds up to 3506 (5.2); fixed in 3507.
 4. **Slow bulk reads** on builds up to 3506: a whole pattern (7 lanes x 64 steps, 11 per reply) is about 42 round
    trips. Build 3507's STEPS_SPARSE reads it in one request, KNOB_GET_MANY reads 240 knobs in 25, SESSION_READ the
@@ -557,7 +602,7 @@ and 15.3 below.
 | Core (every implementation) | HELLO, PING, STATE | none |
 | Controls | KNOB_GET, KNOB_SET, TITLE; optionally KNOB_GET_MANY / KNOB_SET_MANY, PANEL | 0x1, 0x200000, 0x2000 |
 | Transport | TRANSPORT | 0x20 |
-| Steps | STEPS_READ, STEPS_WRITE; optionally STEPS_SPARSE | 0x4, 0x400000 |
+| Steps | STEPS_READ, STEPS_WRITE; optionally STEPS_SPARSE; optionally a pattern number in all three | 0x4, 0x400000, 0x1000000 |
 | Patterns and arrangement | PATTERN_SELECT, PATTERN_INFO, SONG_READ, SONG_WRITE; optionally BLOCK_READ / BLOCK_WRITE | 0x8, 0x10, 0x80000 |
 | Projects | PROJECT_INFO, PROJECT_LOAD, PROJECT_SAVE | 0x100000 |
 | Notices | the notices of section 9 | 0x10000 |

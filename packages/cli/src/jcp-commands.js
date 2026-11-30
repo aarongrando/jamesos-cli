@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Parse and validate before opening MIDI. Public positions are one-based.
 import { readFileSync } from 'node:fs';
-import { encodeStep } from '@jamesos/core';
+import { encodeStep, withPattern } from '@jamesos/core';
 
 const pages = { home: 0, env: 1, fx: 2, mix: 3, seq: 4, arp: 5, browser: 6, lfo: 7, patch: 8, punch: 9 };
 const commands = new Set(['sound', 'knob', 'steps', 'poly', 'transport', 'panel']);
@@ -45,7 +45,7 @@ export function prepareJcpCommand(a) {
   if (!commands.has(command)) return null;
   const accepts = new Set(['_', 'device', 'pretty', ...(command === 'transport' ? [] : ['track']),
     ...(['knob', 'steps', 'panel'].includes(command) ? ['lane'] : []),
-    ...(command === 'steps' ? ['first', 'count', 'in', 'if-empty'] : [])]);
+    ...(command === 'steps' ? ['first', 'count', 'in', 'if-empty', 'pattern'] : [])]);
   for (const key of Object.keys(a)) if (!accepts.has(key)) throw new Error(`--${key} is not supported by ${command}`);
   if (command === 'transport') {
     arity(args, 1, 'jamesos transport start|stop');
@@ -121,12 +121,14 @@ export function prepareJcpCommand(a) {
     };
   }
   if (command === 'steps') {
-    arity(args, 1, 'jamesos steps read|write --track N [--lane N] [--first N] [--in FILE]');
+    arity(args, 1, 'jamesos steps read|write --track N [--lane N] [--first N] [--in FILE] [--pattern N]');
     const action = args[0], first = integer(a.first ?? 1, '--first', 1, 64) - 1;
+    const pattern = a.pattern === undefined ? undefined : integer(a.pattern, '--pattern', 1, 11);     // without it: the playing pattern
+    const named = pattern === undefined ? {} : { pattern };
     if (action === 'read') {
       if (a.in || a['if-empty']) throw new Error('--in and --if-empty are only supported by steps write');
       const count = integer(a.count ?? 64 - first, '--count', 1, 64 - first);
-      return async j => ({ track: track + 1, lane: lane + 1, first: first + 1, steps: (await j.stepsRead(track, lane, first + count)).slice(first) });
+      return async j => ({ ...named, track: track + 1, lane: lane + 1, first: first + 1, steps: (await withPattern(j, pattern, { write: false }, p => j.stepsRead(track, lane, first + count, p))).slice(first) });
     }
     if (action !== 'write') throw new Error('steps must be read or write');
     if (!a.in) throw new Error('steps write requires --in FILE');
@@ -134,23 +136,24 @@ export function prepareJcpCommand(a) {
     const file = JSON.parse(readFileSync(a.in, 'utf8'));
     if (!Array.isArray(file) && (!file || typeof file !== 'object')) throw new Error('step file must be an array or steps read output');
     if (!Array.isArray(file)) {
-      for (const [key, expected] of [['track', track + 1], ['lane', lane + 1], ['first', first + 1]])
+      for (const [key, expected] of [['track', track + 1], ['lane', lane + 1], ['first', first + 1]])     // a file read from one pattern may be written to another
         if (file[key] !== undefined && file[key] !== expected) throw new Error(`file ${key} does not match the command`);
     }
     const records = Array.isArray(file) ? file : file.steps;
     if (!Array.isArray(records) || !records.length || first + records.length > 64) throw new Error('steps must be a nonempty array fitting within 64 positions');
     const steps = records.map(s => stepRecord(s, track === 3));
-    return async j => {
+    return async j => withPattern(j, pattern, { write: true }, async p => {
       if (a['if-empty']) {
-        const existing = (await j.stepsRead(track, lane, first + steps.length)).slice(first);
+        const used = p === undefined || ((await j.patternInfo()).used >> p & 1);       // a pattern never used has no steps to be in the way
+        const existing = used ? (await j.stepsRead(track, lane, first + steps.length, p)).slice(first) : [];
         if (existing.some(s => s.on)) throw new Error('target steps are occupied; nothing written');
       }
-      const results = await j.stepsWrite(track, lane, first, steps);
+      const results = await j.stepsWrite(track, lane, first, steps, p);
       if (results.length !== steps.length || results.some(x => x !== 'ok')) throw new Error(`some steps were refused (earlier steps may have changed): ${JSON.stringify(results)}`);
-      const readback = (await j.stepsRead(track, lane, first + steps.length)).slice(first);
+      const readback = (await j.stepsRead(track, lane, first + steps.length, p)).slice(first);
       if (JSON.stringify(readback.map(s => canonical(s, track === 3))) !== JSON.stringify(steps.map(s => canonical(s, track === 3))))
         throw new Error('steps were written, but readback differs (the device may have clamped timing); inspect with steps read');
-      return { track: track + 1, lane: lane + 1, first: first + 1, verified: true, steps: readback };
-    };
+      return { ...named, track: track + 1, lane: lane + 1, first: first + 1, verified: true, steps: readback };
+    });
   }
 }

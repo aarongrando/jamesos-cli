@@ -11,7 +11,7 @@ export const RESULT = ['ok', 'unknown command', 'bad length', 'bad argument', 'n
 export const STEPS = 64, TRACKS = 4, DRUM_TRACK = 3, LANES = 4, PATTERNS = 11, STEP_BYTES = 10;
 /** Capability bits of HELLO. */
 export const CAP = { SESSION_READ: 0x100, PLAYHEAD: 0x2000, SOUNDS: 0x4000, MIXER: 0x8000, NOTICES: 0x10000, MODES: 0x20000, START_AT_BLOCK: 0x40000,
-  BLOCK_SETTINGS: 0x80000, PROJECT_SLOTS: 0x100000, KNOB_BATCH: 0x200000, SPARSE_STEPS: 0x400000, PING_COUNTERS: 0x800000 };
+  BLOCK_SETTINGS: 0x80000, PROJECT_SLOTS: 0x100000, KNOB_BATCH: 0x200000, SPARSE_STEPS: 0x400000, PING_COUNTERS: 0x800000, ANY_PATTERN: 0x1000000 };
 /** The lanes of STEPS_SPARSE, in its order: [track, lane]. */
 export const SPARSE_LANES = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3]];
 
@@ -174,8 +174,8 @@ export class Jcp {
     return result;
   }
   /** As request, but a result other than ok is an error. */
-  async ok(cmd, body = []) {
-    const reply = await this.request(cmd, body);
+  async ok(cmd, body = [], options) {
+    const reply = await this.request(cmd, body, options);
     if (reply[0] !== 0) throw new JcpError(`the unit refused: ${RESULT[reply[0]] ?? reply[0]}`, RESULT[reply[0]] ?? 'refused');
     return reply;
   }
@@ -240,25 +240,48 @@ export class Jcp {
     return { title, screens: r[next] };
   }
 
-  /** The steps of a track (lane 0) or of one drum lane, from the playing pattern: all 64, or the first `total`. */
-  async stepsRead(track, lane = 0, total = STEPS) {
-    const drum = track === DRUM_TRACK, steps = [];
+  /** A pattern number (0..10) for the step commands, checked against the firmware: [] for the playing pattern
+   *  (`pattern` left out), else the byte to send. Firmware without capability 0x1000000 reaches only the playing
+   *  pattern: that is an error with code 'unsupported' (the agent layer's withPattern selects the pattern instead). */
+  #pattern(pattern) {
+    if (pattern === undefined || pattern === null) return [];
+    if (!Number.isInteger(pattern) || pattern < 0 || pattern >= PATTERNS) throw new JcpError(`pattern must be 0..${PATTERNS - 1}`, 'bad argument');
+    if (!this.can(CAP.ANY_PATTERN)) throw new JcpError('this firmware reads and writes steps only in the playing pattern', 'unsupported');
+    return [pattern];
+  }
+  /** The steps of a track (lane 0) or of one drum lane: all 64, or the first `total`. From the playing pattern, or
+   *  with `pattern` (0..10, capability 0x1000000) from that one while another plays. A pattern never used is
+   *  refused ('not available'); 'busy' while a pattern switch waits for the bar line. */
+  async stepsRead(track, lane = 0, total = STEPS, pattern) {
+    const drum = track === DRUM_TRACK, steps = [], tail = this.#pattern(pattern);
     for (let first = 0; first < total; first += 11) {
-      const count = Math.min(11, total - first), r = await this.ok(0x30, [track, lane, first, count]);
+      const count = Math.min(11, total - first), r = await this.ok(0x30, [track, lane, first, count, ...tail]);
       for (let i = 0; i < count; ++i) steps.push(decodeStep(r.slice(2 + i * STEP_BYTES, 2 + (i + 1) * STEP_BYTES), drum));
     }
     return steps;
   }
-  /** @returns {string[]} one result per step ('ok', 'bad argument') */
-  async stepsWrite(track, lane, first, steps) {
-    const drum = track === DRUM_TRACK, results = [];
+  /** Write steps to the playing pattern, or with `pattern` (0..10, capability 0x1000000) to that one while another
+   *  plays; a pattern never used is made by the write (no other steps, the playing pattern's track lengths and
+   *  speeds). 'full': the pattern store cannot take the change, nothing changed.
+   *  @returns {string[]} one result per step ('ok', 'bad argument') */
+  async stepsWrite(track, lane, first, steps, pattern) {
+    const drum = track === DRUM_TRACK, results = [], tail = this.#pattern(pattern);
     for (let at = 0; at < steps.length; at += 50) {
-      const part = steps.slice(at, at + 50), r = await this.ok(0x31, [track, lane, first + at, part.length, ...part.flatMap(s => encodeStep(s, drum))]);
+      // a write to a stored pattern takes the unit about 28 ms (it decodes and encodes the pattern): wait longer before asking again
+      const part = steps.slice(at, at + 50), r = await this.ok(0x31, [track, lane, first + at, part.length, ...part.flatMap(s => encodeStep(s, drum)), ...tail], tail.length ? { timeout: 200 } : undefined);
       for (let i = 0; i < part.length; ++i) results.push(RESULT[r[2 + i]] ?? String(r[2 + i]));
     }
     return results;
   }
-  async patternInfo() { const r = await this.ok(0x34); return { active: r[1], queued: r[2] === 255 ? null : r[2], used: r[3] | r[4] << 8 }; }
+  /** The active and queued pattern and which are used. With `pattern` (0..10) on firmware with capability 0x1000000
+   *  also `about`: that pattern's {used, lengths, speeds} (four tracks) and the pattern store's {bytes, limit}. */
+  async patternInfo(pattern) {
+    const r = await this.ok(0x34, this.#pattern(pattern));
+    const info = { active: r[1], queued: r[2] === 255 ? null : r[2], used: r[3] | r[4] << 8 };
+    if (pattern !== undefined && pattern !== null && r.length >= 18)
+      info.about = { pattern, used: r[5] !== 0, lengths: [...r.slice(6, 10)], speeds: [...r.slice(10, 14)], store: { bytes: r[14] | r[15] << 8, limit: r[16] | r[17] << 8 } };
+    return info;
+  }
   async patternSelect(pattern) { await this.ok(0x33, [pattern]); }
   async songRead() { const r = await this.ok(0x38); return decodeSong(r.slice(1, 81)); }
   async songWrite(song) { await this.ok(0x39, encodeSong(song)); }
@@ -306,18 +329,19 @@ export class Jcp {
     if (text) { [t, at] = cstring(r, at); }
     moved(at); return { result, value, ...(text ? { text: t } : {}) };
   }
-  /** Every step that is on in the playing pattern, for the lanes chosen (SPARSE_LANES indexes 0..6), in one streamed
-   *  request (capability 0x400000; a stepsRead per lane otherwise). Returns {lane index: [{i, ...step}]}. */
-  async stepsSparse(lanes = [0, 1, 2, 3, 4, 5, 6]) {
-    const out = Object.fromEntries(lanes.map(k => [k, []]));
+  /** Every step that is on in the playing pattern, or with `pattern` (0..10, capability 0x1000000) in that one, for
+   *  the lanes chosen (SPARSE_LANES indexes 0..6), in one streamed request (capability 0x400000; a stepsRead per
+   *  lane otherwise). Returns {lane index: [{i, ...step}]}. */
+  async stepsSparse(lanes = [0, 1, 2, 3, 4, 5, 6], pattern) {
+    const out = Object.fromEntries(lanes.map(k => [k, []])), which = this.#pattern(pattern)[0] ?? 255;
     if (!this.can(CAP.SPARSE_STEPS)) {
-      for (const k of lanes) { const [t, l] = SPARSE_LANES[k]; out[k] = (await this.stepsRead(t, l)).map((s, i) => ({ i, ...s })).filter(s => s.on); }
+      for (const k of lanes) { const [t, l] = SPARSE_LANES[k]; out[k] = (await this.stepsRead(t, l, STEPS, pattern)).map((s, i) => ({ i, ...s })).filter(s => s.on); }
       return out;
     }
     const mask = lanes.reduce((m, k) => m | 1 << k, 0);
     let lane = 0, step = 0;
     for (;;) {
-      const parts = await this.requestParts(0x36, [255, mask, lane, step], b => (b[1] & 1) !== 0);
+      const parts = await this.requestParts(0x36, [which, mask, lane, step], b => (b[1] & 1) !== 0);
       let complete = false, expect = 0;
       for (const b of parts) {
         if (b[0] !== 0) throw new JcpError(`the unit refused: ${RESULT[b[0]] ?? b[0]}`, RESULT[b[0]] ?? 'refused');
@@ -346,7 +370,7 @@ export class Jcp {
   }
   /** One block's settings; allowed while the song plays. Fields left out keep 0. */
   /** Project slots (capability 0x100000), slots from 0. The transport must be stopped and the unit's SAVE menu closed.
-   *  A load discards unsaved edits; a save overwrites the slot. Flash work takes seconds, so the wait is long; a request that gets
+   *  A load discards unsaved edits; a save overwrites the slot (one whose data the firmware cannot read only with `replace`). Flash work takes seconds, so the wait is long; a request that gets
    *  no answer is sent again (a frame can be lost), which is safe: loading or saving the same thing twice changes nothing more. */
   async projectInfo() { const r = await this.ok(0x50); return { loaded: r[1] ? r[1] - 1 : null, slots: r[2] }; }
   async #project(cmd, body) {
@@ -355,6 +379,7 @@ export class Jcp {
     return { loaded: r[1] ? r[1] - 1 : null };
   }
   async projectLoad(slot) { return this.#project(0x51, [slot]); }
-  async projectSave(slot, name = '') { return this.#project(0x52, [slot, ...[...name.toUpperCase().slice(0, 12)].map(c => c.charCodeAt(0))]); }
+  /** A slot that holds data the firmware cannot read (the menu's USED DATA or OLD FORMAT) is refused unless `replace` is set. */
+  async projectSave(slot, name = '', { replace = false } = {}) { return this.#project(0x52, [slot | (replace ? 0x40 : 0), ...[...name.toUpperCase().slice(0, 12)].map(c => c.charCodeAt(0))]); }
   async blockWrite(block, { mute = 0, fill = 0, songA = 0, songB = 0 } = {}) { await this.ok(0x3B, [block, mute, fill, songA, songB]); }
 }

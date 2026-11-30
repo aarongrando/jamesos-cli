@@ -25,8 +25,8 @@ Inspecting and low-level control (JSON out):
   jamesos knob get PAGE SCREEN KNOB --track N
   jamesos knob set PAGE SCREEN KNOB VALUE --track N
                                        inspect controls or set a value and verify it
-  jamesos steps read --track N [--lane N] [--first N] [--count N]
-  jamesos steps write --track N [--lane N] [--first N] --in FILE [--if-empty]
+  jamesos steps read --track N [--lane N] [--first N] [--count N] [--pattern N]
+  jamesos steps write --track N [--lane N] [--first N] --in FILE [--if-empty] [--pattern N]
                                        write JSON step records and verify readback; playback continues
   jamesos poly on|off --track N         set synth polyphony
   jamesos transport start|stop          control sequencer playback
@@ -55,8 +55,8 @@ function args(argv) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; ++i) {
     const a = argv[i];
-    if (['--pretty', '--raw', '--help', '--if-empty', '--json', '--add', '--yes', '--loop-at-end', '--pattern-mode', '--list', '--version'].includes(a)) out[a.slice(2)] = true;
-    else if (['--device', '--out', '--port', '--track', '--lane', '--first', '--count', '--in', '--name', '--block'].includes(a)) {
+    if (['--pretty', '--raw', '--help', '--if-empty', '--json', '--add', '--yes', '--loop-at-end', '--pattern-mode', '--list', '--version', '--replace-used'].includes(a)) out[a.slice(2)] = true;
+    else if (['--device', '--out', '--port', '--track', '--lane', '--first', '--count', '--in', '--name', '--block', '--pattern'].includes(a)) {
       if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${a} requires a value`);
       out[a.slice(2)] = argv[++i];
     }

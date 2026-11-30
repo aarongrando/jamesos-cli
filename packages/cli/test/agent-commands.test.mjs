@@ -6,7 +6,18 @@ import { existsSync } from 'node:fs';
 import { parseSong, songText, openUnit, knobValue, filterAlias, Unit } from '@jamesos/core';
 import { prepareAgentCommand } from '../src/agent-commands.js';
 
-const cmd = (...words) => { const a = { _: [] }; for (let i = 0; i < words.length; ++i) { const w = words[i]; if (w.startsWith('--')) { const k = w.slice(2); if (['json', 'add', 'yes', 'loop-at-end', 'pattern-mode', 'list'].includes(k)) a[k] = true; else a[k] = words[++i]; } else a._.push(w); } return a; };
+const cmd = (...words) => { const a = { _: [] }; for (let i = 0; i < words.length; ++i) { const w = words[i]; if (w.startsWith('--')) { const k = w.slice(2); if (['json', 'add', 'yes', 'replace-used', 'loop-at-end', 'pattern-mode', 'list'].includes(k)) a[k] = true; else a[k] = words[++i]; } else a._.push(w); } return a; };
+
+test('a save over a slot the firmware cannot read needs --replace-used', async () => {
+  const calls = [], unit = refuse => ({ projectSave: async (slot, name, options) => { calls.push([slot, name, options]); if (refuse && !options.replace) throw new Error(`the unit refused: ${refuse}`); } });
+  await assert.rejects(prepareAgentCommand(cmd('project', 'save', '3', '--yes')).run(unit('USED DATA')), /slot 3 holds data this firmware cannot read \(USED DATA\).*--replace-used/);
+  await assert.rejects(prepareAgentCommand(cmd('project', 'save', '3', '--yes')).run(unit('OLD FORMAT')), /older project format.*--replace-used/);
+  await assert.rejects(prepareAgentCommand(cmd('project', 'save', '3', '--yes')).run(unit('STORE FULL')), /the unit refused: STORE FULL/);
+  assert.match(await prepareAgentCommand(cmd('project', 'save', '3', '--yes', '--replace-used')).run(unit('USED DATA')), /saved to slot 3/);
+  assert.deepEqual(calls.at(-1), [3, '', { replace: true }]);
+  assert.match(await prepareAgentCommand(cmd('project', 'save', '4', '--name', 'DAWN', '--yes')).run(unit(null)), /saved to slot 4/);
+  assert.deepEqual(calls.at(-1), [4, 'DAWN', { replace: false }]);
+});
 
 test('checks arguments before opening a unit', () => {
   assert.throws(() => prepareAgentCommand(cmd('set', 'nope=1')), /unknown setting/);

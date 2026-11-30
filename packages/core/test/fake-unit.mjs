@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A unit for tests: a transport that answers the step and pattern commands of JCP from eleven patterns kept in
+// memory, as the firmware does with (`anyPattern: true`, capability 0x1000000) or without the pattern byte.
+import { encodeJcp, decodeJcp } from '../src/jcp.js';
+
+const OK = 0, BAD_LENGTH = 2, BAD_ARGUMENT = 3, BUSY = 6, NOT_AVAILABLE = 9, FULL = 11;
+const blank = () => Array.from({ length: 7 }, () => Array.from({ length: 64 }, () => [0, 60, 100, 16, 0, 0, 0, 0, 0, 0]));
+
+export function fakeUnit({ anyPattern = true, playing = false } = {}) {
+  const unit = { patterns: Array.from({ length: 11 }, () => null), active: 0, playing, log: [], busy: 0, full: false, listener: null };
+  unit.patterns[0] = blank();
+  const lane = (track, l) => track < 3 ? track : 3 + l;
+  const answer = (cmd, b) => {
+    unit.log.push([cmd, ...b]);
+    if (cmd === 0x01) { const caps = 0xFFF13D | (anyPattern ? 0x1000000 : 0); return [OK, b[0], b[1], 1, 1, 1, 22, 0, caps & 255, caps >> 8 & 255, caps >> 16 & 255, caps >>> 24, 0, 0, 0, 0, 4, 3, 4, 64, 11, 64, 4, 2, 2, 0, 1, 249, 1, 120, ...[...'FAKE_1'].map(c => c.charCodeAt(0)), 0]; }
+    if (cmd === 0x41) return [OK, unit.playing ? 1 : 0, 0, 0, unit.active, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 0];
+    const used = () => unit.patterns.reduce((m, p, i) => m | (p ? 1 << i : 0), 0);
+    if (cmd === 0x34) {
+      const head = [OK, unit.active, 255, used() & 255, used() >> 8];
+      if (!anyPattern || !b.length) return head;
+      if (b[0] > 10) return [BAD_ARGUMENT];
+      return [...head, unit.patterns[b[0]] ? 1 : 0, ...(unit.patterns[b[0]] ? [16, 16, 32, 16, 1, 1, 1, 1] : [0, 0, 0, 0, 0, 0, 0, 0]), 0x34, 0x02, 0x01, 0x10];
+    }
+    if (cmd === 0x33) { if (b[0] > 10) return [BAD_ARGUMENT]; unit.patterns[b[0]] ??= structuredClone(unit.patterns[unit.active]); unit.active = b[0]; return [OK]; }
+    // which pattern a step request means: an index, or a result code in an array
+    const which = (given, create) => {
+      if (given === undefined || given === 255 || given === unit.active) return unit.active;
+      if (given > 10) return [BAD_ARGUMENT];
+      if (unit.busy) { --unit.busy; return [BUSY]; }
+      if (!unit.patterns[given]) { if (!create) return [NOT_AVAILABLE]; if (unit.full) return [FULL]; unit.patterns[given] = blank(); }
+      return given;
+    };
+    if (cmd === 0x30) {
+      if (b.length !== 4 && !(anyPattern && b.length === 5)) return [BAD_LENGTH];
+      const p = which(b[4], false); if (Array.isArray(p)) return p;
+      return [OK, b[3], ...unit.patterns[p][lane(b[0], b[1])].slice(b[2], b[2] + b[3]).flat()];
+    }
+    if (cmd === 0x31) {
+      const plain = 4 + b[3] * 10;
+      if (b.length !== plain && !(anyPattern && b.length === plain + 1)) return [BAD_LENGTH];
+      const p = which(b.length === plain ? undefined : b[plain], true); if (Array.isArray(p)) return p;
+      const results = [];
+      for (let i = 0; i < b[3]; ++i) { const r = b.slice(4 + i * 10, 14 + i * 10); if (r[1] > 127) { results.push(BAD_ARGUMENT); continue; } unit.patterns[p][lane(b[0], b[1])][b[2] + i] = r[0] & 1 ? r : [0, 60, 100, 16, 0, 0, 0, 0, 0, 0]; results.push(OK); }
+      return [OK, b[3], ...results];
+    }
+    if (cmd === 0x36) {                                           // one part is enough for these tests (up to nine steps)
+      if (b[0] !== 255 && !anyPattern && b[0] !== unit.active) return [BAD_ARGUMENT];
+      const p = which(b[0], false); if (Array.isArray(p)) return p;
+      const out = [OK, 0, 0];
+      for (let k = b[2]; k < 7; ++k) if (b[1] >> k & 1) unit.patterns[p][k].forEach((r, s) => { if ((r[0] & 1) && (k > b[2] || s >= b[3]) && out.length + 12 <= 120) out.push(k, s, ...r); });
+      return out;
+    }
+    return [1];
+  };
+  unit.transport = {
+    send(message) { const f = decodeJcp(message); if (f && unit.listener) queueMicrotask(() => unit.listener(encodeJcp(f.cmd, answer(f.cmd, f.body), f.seq, 0))); },
+    onMessage(callback) { unit.listener = message => { const d = decodeJcp(message); callback(reply(d)); }; },
+    close() { },
+  };
+  // encodeJcp builds a request frame (kind 0); a reply is the same frame with kind 1 in its second byte
+  const reply = d => { const head = [1, 1, d.seq, d.cmd, d.body.length & 255, d.body.length >> 8, ...d.body]; const sum = ~head.reduce((a, x) => a + x, 0) & 0xff; const bytes = [...head, sum], seven = []; let acc = 0, bits = 0; for (const x of bytes) { acc |= x << bits; bits += 8; while (bits >= 7) { seven.push(acc & 0x7f); acc >>>= 7; bits -= 7; } } if (bits) seven.push(acc & 0x7f); return Uint8Array.from([0xf0, 0x7d, 0x4a, 0x43, ...seven, 0xf7]); };
+  unit.sent = cmd => unit.log.filter(x => x[0] === cmd);
+  return unit;
+}
