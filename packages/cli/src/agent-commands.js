@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Unit, openUnit, listPorts, SPARSE_LANES, filterAlias, parseBlockChange } from '@jamesos/core';
+import { NO_SAVE, noSaveSet } from './no-save.js';
 
 // The undo journal: what each changing command replaced, newest last, a list for each unit. Kept in the user's
 // home folder so that separate commands (and an agent's) share it.
@@ -179,6 +180,7 @@ export function prepareAgentCommand(a) {
     throw new Error('snapshot must be save or restore');
   }
   if (command === 'project') {
+    if (noSaveSet()) throw new Error(NO_SAVE);                                // before a unit is opened, and before --yes is looked at
     const slot = int(rest[0], 'slot', 1, 12);
     if (!a.yes) throw new Error(`project ${sub} writes the unit's flash${sub === 'load' ? ' and discards unsaved edits' : ''}; add --yes when that is what you want`);
     return { run: async u => {
@@ -191,7 +193,10 @@ export function prepareAgentCommand(a) {
         }
         return out(`saved to slot ${slot}`, { saved: slot });
       }
-      await u.projectLoad(slot); return out(`slot ${slot} loaded`, { loaded: slot });
+      await u.projectLoad(slot);
+      // A loaded project is another song: what the journal recorded belonged to the one before, so it is cleared.
+      const j = journal(); if (j[u.hello.identity]?.length) { delete j[u.hello.identity]; keep(j); }
+      return out(`slot ${slot} loaded (undo history cleared)`, { loaded: slot });
     } };
   }
   return null;

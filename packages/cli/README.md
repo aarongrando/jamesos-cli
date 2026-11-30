@@ -56,8 +56,49 @@ jamesos summary
 
 `--device emu:PATH` on a single command also works, but starts a fresh emulator each time.
 
-On firmware with JCP's batch commands (FM-1 build 3507 and later) a summary takes well under a second and a
-whole pattern reads in one request; older firmware works, more slowly.
+On JamesOS 1.0 a summary takes well under a second and a
+whole pattern reads in one request.
+
+## What a program can and cannot do
+
+For a person deciding whether to let an AI assistant use this tool. Each line below can be checked against the code
+(`src/`) and `spec/PROTOCOL.md`.
+
+- **Flash is written by two commands only**: PROJECT_SAVE and PROJECT_LOAD (`jamesos project save` and
+  `project load`). Everything else changes the live session, the way turning a knob does, and is gone when the
+  instrument is switched off unless you save. Both commands are refused while the transport plays, and the command
+  line asks for `--yes`. A save over a slot holding data the firmware cannot read (`USED DATA`, `OLD FORMAT`) also
+  needs `--replace-used`. A load throws away unsaved edits. Other commands send only JCP frames and the updater's
+  read-only questions (identity, session, the saved-project list and a project read).
+- **Undo is a convenience on this computer, not a safety net for everything.**
+  - It records what these commands replace: `set`, `sound load`, `lane write`, `song write`, `block`, `mute` and
+    `solo`, and `snapshot restore`. It does not record `pattern`, `play` and `stop`, the low-level commands (`knob
+    set`, `steps write`, `poly`, `transport`, `panel`), or a project save or load, so none of those can be undone.
+  - The journal is the file `~/.jamesos/undo.json` (or `$JAMESOS_HOME/undo.json`), the last 30 changes for each
+    unit. It lives on this computer only: another computer has its own, or none.
+  - A project load through `jamesos project load` clears the unit's list, because what it recorded belonged to the
+    song before. A load made on the instrument's own SAVE menu is not seen by the journal: after one, do not use
+    `jamesos undo` for changes made before it.
+  - An entry holds only what its command replaced: the settings it set, one track's sound and settings, one
+    lane's steps in the pattern it wrote, the song and its blocks, or the mutes and solos. It does not hold the other
+    patterns' steps.
+  - `jamesos snapshot save` keeps every setting, the song, the mutes and the steps of the playing pattern only,
+    in a file you name. `snapshot restore` puts the steps back only if that same pattern is playing.
+- **`JAMESOS_NO_SAVE=1` and `jamesos serve --no-save`.** With the variable set in a shell, `project save` and
+  `project load` are refused before any instrument is opened. `jamesos serve --no-save` (also on when the variable
+  is set where `serve` starts) makes the local bridge answer a PROJECT_LOAD or PROJECT_SAVE frame, from any client
+  and on any of its routes, with NOT_ALLOWED and send nothing to the instrument; a frame it cannot read as a whole
+  JCP frame is refused too. The bridge looks only at JCP frames: it does not judge the other SysEx a local program
+  can send through it. They guard against mistakes. An assistant that can run commands in your shell can run
+  anything you can, including unsetting a variable; give it the same trust you would give a person at your
+  keyboard.
+- **The panel comes first.** A change from the computer is refused (BUSY) while a hand holds or edits a step or the
+  instrument's SAVE menu is open, and a remote change does not move the page, screen, track or cursor the player
+  left (only `panel` does, on purpose).
+- **Two instruments of the same model on the same build cannot be told apart.** The identity a unit reports is
+  `FM-1_<build>`; there is no serial number. Name the port when two are connected (`--device "FM-1 JamesOS"`, or
+  `JAMESOS_DEVICE`): the tool refuses to guess, and the undo journal is kept under that identity, so two such units
+  share one list.
 
 ## Low-level commands
 

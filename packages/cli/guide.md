@@ -20,6 +20,9 @@ once, then use `jamesos --help` for the exact commands.
    settings, every step of the playing pattern and the song, in one call.
 3. Never run `jamesos project save` or `jamesos project load` unless the person asked for that exact slot in this
    conversation. Both write the instrument's memory; load throws away unsaved work.
+   If a command is refused with "project save is switched off in this shell (JAMESOS_NO_SAVE)", the person has
+   turned saving off: do not try to get around it (not by unsetting the variable, not by another route to the
+   unit), and tell the person instead.
 4. Before a large change, run `jamesos snapshot save`. Every changing command can also be taken back with
    `jamesos undo` (the newest), or `jamesos undo N` for one further back, as numbered by `jamesos undo --list`,
    leaving the changes made after it alone. Tell the person when you undo something.

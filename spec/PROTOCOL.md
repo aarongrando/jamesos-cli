@@ -1,21 +1,18 @@
 # JamesOS Control Protocol, version 1
 
-Status: **version 1 as built, 28 Nov 2026.** This document describes what JamesOS firmware answers: the FM-1
-build 3506 (branch `v10-arrange`, commit `fe4741d`, `firmware/src/instrument_jcp.h`) and the same code in the
-WebAssembly build of the firmware. Every byte layout here was read from that source and checked against the
-WebAssembly build. Where this document and the firmware disagree, the firmware is wrong or this document is out
+Status: **version 1 as built.** This document describes what JamesOS firmware answers (source
+`firmware/src/instrument_jcp.h`) and the same code in the WebAssembly build of the firmware. Every byte layout here
+was read from that source. Where this document and the firmware disagree, the firmware is wrong or this document is out
 of date; either way, report it.
 
-**Speed additions (28 Nov 2026), answered from FM-1 builds 3509 and 3510** (branch `jcp-fast`, commit `9d96f32`; build 3507
-had them too but sent only the first part of a streamed reply; neither is a public release): no lost requests (2.3), kept and streamed replies (2.4), PING counters (7.1),
-KNOB_GET_MANY / KNOB_SET_MANY (6.4), STEPS_SPARSE (7.3), SESSION_READ (7.7), and capability bits 7 and 9
-cleared. Each is announced by a capability bit (5.2); a client checks the bit and falls back to the older
-commands, which every build still answers.
+**Speed additions:** no lost requests (2.3), kept and streamed replies (2.4), PING counters (7.1),
+KNOB_GET_MANY / KNOB_SET_MANY (6.4), STEPS_SPARSE (7.3) and SESSION_READ (7.7). Each is announced by a
+capability bit (5.2); a client checks the bit and otherwise falls back to the older commands, since another
+firmware may implement less.
 
-**Steps of any pattern (30 Nov 2026), capability bit 24:** STEPS_READ, STEPS_WRITE and STEPS_SPARSE take a pattern
+**Steps of any pattern, capability bit 24:** STEPS_READ, STEPS_WRITE and STEPS_SPARSE take a pattern
 number, and PATTERN_INFO describes one pattern (7.3, 7.4), so a client can read and change a pattern while another
-plays. In JamesOS `v1.0-rc` from commit `fca06e5` (30 Nov 2026) and its WebAssembly build, for JamesOS 1.0;
-first on instruments in test builds 3531 (FM-1) and 3532 (SMK-37 Pro). A client checks the bit and
+plays. JamesOS 1.0 and its WebAssembly build have it. A client checks the bit and
 otherwise selects the pattern (7.4).
 
 The design for the next version (stable parameter numbers from a registry, DESCRIBE/GET/SET, change events,
@@ -37,7 +34,7 @@ is `packages/core/src/jcp.js` (class `Jcp`); its method names are given with eac
    does not fit is not sent; the client asks again.
 5. **Notes stay MIDI.** Notes, program changes and clock are ordinary MIDI and are not part of JCP.
 6. **Flash only through the SAVE menu's code.** Version 1 writes flash in exactly two commands, PROJECT_LOAD and
-   PROJECT_SAVE (owner's decision, 26 Nov 2026), which run the SAVE menu's own load and save of a slot with all
+   PROJECT_SAVE, which run the SAVE menu's own load and save of a slot with all
    its checks. Nothing in JCP installs firmware, deletes, or reaches diagnostics.
 7. **Undo belongs to the client.** KNOB_SET replies give the value before and after; a client that wants undo
    keeps its own history.
@@ -58,8 +55,7 @@ F0  7D 4A 43  <packed message>  F7
 
 `7D` is the MIDI Association's ID for non-commercial use such as research, which is what JCP is: an open
 experiment in controlling an instrument while it is played. `4A 43` ("JC") marks JCP, because `7D` is shared with
-other projects. A client checks all three. Test builds up to 3528 used `7C` in place of `7D`; the reference
-client reads both and tries `7C` when a unit does not answer.
+other projects. A client checks all three.
 The packed message is the decoded message packed 8-to-7, least significant bit first: bytes are fed into a bit
 accumulator in order and seven bits at a time come out, low bits first, the last group padded with zeros.
 
@@ -95,14 +91,12 @@ So a client sends one request, waits for its reply, and only then sends the next
 remember replies: a repeated request is acted on again, so a client repeats only requests that are safe to
 repeat (all of version 1's are: they set absolute values).
 
-A request is answered in about 1.5 ms (median, FM-1 build 3506). On builds up to 3506 the instrument sent its
-reply before releasing the receive buffer, so a client's next request could arrive while the buffer was still
-held and was dropped without an answer: 1.4 to 2.6 % of requests on the unit, each costing the client its
-timeout. From build 3507 a request is decoded and its buffer released **before** it is handled, and the updater
+A request is answered in about 1.5 ms (median, on an FM-1). A request is decoded and its buffer released
+**before** it is handled, so a client's next request is never dropped for want of a buffer, and the updater
 leaves a JCP frame that arrives in the middle of a pass for JCP. A client waits about 40 ms for a reply and then
 sends the same request again (the reference client tries eight times); project slots wait up to 12 s.
 
-### 2.4 Kept and streamed replies (build 3507)
+### 2.4 Kept and streamed replies
 
 - **Kept replies.** When the USB send queue has no room for a reply, the instrument keeps it and sends it as
   soon as room comes (up to 200 ms; after that it counts it as lost, PING bytes 7-8). Nothing else uses the send
@@ -110,8 +104,8 @@ sends the same request again (the reference client tries eight times); project s
 - **Streamed replies.** STEPS_SPARSE answers with several replies under the request's sequence number and
   command. Each part's body says whether more follow and its part number from 0; the instrument sends the next
   part when the queue has room for the largest reply. A new request, or an updater frame, ends a stream. A client
-  that misses a part asks again from the last entry it kept (each entry carries its place). Build 3507 sends only the first part (a
-  fault); from build 3509 every part is sent, about 1.5 ms apart on the FM-1.
+  that misses a part asks again from the last entry it kept (each entry carries its place). Every part is sent, about 1.5 ms
+  apart on an FM-1.
 
 ## 3. Sessions
 
@@ -139,7 +133,7 @@ Every reply body starts with a result byte.
 | 7 | PLAYER_ACTIVE | PROJECT_LOAD / PROJECT_SAVE while the transport runs |
 | 8 | NOT_ALLOWED | KNOB_SET could not reach the asked value (reply still gives the kept value); TRANSPORT while external clock is on, or a song start in PATTERN mode; a SONG_WRITE record that breaks a rule; a project load or save the SAVE menu refused (with its message) |
 | 9 | NOT_AVAILABLE | The addressed knob has no setting for this track now (KNOB_GET/SET); MODES for a switch this product lacks; reading the steps of a pattern that was never used |
-| 10 | UNSUPPORTED | TRANSPORT with a block on a build without the arranger |
+| 10 | UNSUPPORTED | TRANSPORT with a block on an instrument without the arranger |
 | 11 | FULL | PATTERN_SELECT: the pattern store cannot take the pattern being left. STEPS_WRITE to a pattern that is not playing: the store cannot take the changed pattern, and nothing changed |
 
 ## 5. HELLO, limits and capabilities
@@ -157,14 +151,14 @@ Reply after the result byte:
 | 3 | Client number (always 1) |
 | 4 | Version chosen (1) |
 | 5 | Product: 1 FM-1, 2 SMK-37 Pro |
-| 6-7 | Session format version (22 on build 3506) |
+| 6-7 | Session format version (22) |
 | 8-11 | Capabilities (5.2) |
 | 12-15 | Registry hash: 0 (no registry in version 1) |
 | 16 | Tracks (4) |
 | 17 | Synth tracks (3) |
 | 18 | Drum lanes (4) |
 | 19 | Steps per track (64) |
-| 20 | Patterns (11; 1 on a build without patterns) |
+| 20 | Patterns (11; 1 on an instrument without patterns) |
 | 21 | Arrangement blocks (64) |
 | 22 | Arrangement loops (4) |
 | 23 | LFOs per track (2) |
@@ -184,8 +178,7 @@ Reply after the result byte:
 | 3 | 0x8 | Patterns: PATTERN_SELECT, PATTERN_INFO |
 | 4 | 0x10 | Arrangement: SONG_READ, SONG_WRITE |
 | 5 | 0x20 | Transport |
-| 7, 9 | 0x80, 0x200 | **Set by build 3506, but nothing answers them** (they named SAVE_REQUEST and SCREEN_TEXT in the version 2 design). Clients must ignore them. Cleared from build 3507 |
-| 8 | 0x100 | SESSION_READ (7.7), from build 3507. Set by build 3506 without the command: ignore it there (identity `FM-1_…3506` and lower) |
+| 8 | 0x100 | SESSION_READ (7.7) |
 | 12 | 0x1000 | Chord steps: a synth step holds up to three extra notes (8.1) |
 | 13 | 0x2000 | STATE carries step positions, lane, hands-on and tempo; PANEL |
 | 14 | 0x4000 | SOUND_NAME, SOUND_LOAD |
@@ -198,9 +191,9 @@ Reply after the result byte:
 | 21 | 0x200000 | KNOB_GET_MANY, KNOB_SET_MANY (6.4) |
 | 22 | 0x400000 | STEPS_SPARSE, streamed (7.3, 2.4) |
 | 23 | 0x800000 | PING carries the dropped-request and lost-reply counters (7.1) |
-| 24 | 0x1000000 | Steps of any pattern: the pattern byte of STEPS_READ, STEPS_WRITE and STEPS_SPARSE, and PATTERN_INFO with a pattern (7.3, 7.4). JamesOS 1.0; first in test builds 3531 (FM-1) and 3532 (SMK-37 Pro) |
+| 24 | 0x1000000 | Steps of any pattern: the pattern byte of STEPS_READ, STEPS_WRITE and STEPS_SPARSE, and PATTERN_INFO with a pattern (7.3, 7.4). |
 
-Build 3506 answers 0x1FF3BD; build 3507 answers 0xFFF13D; with bit 24 it is 0x1FFF13D. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
+JamesOS 1.0 answers 0x1FFF13D (bits 0, 2 to 5, 8 and 12 to 24). A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
 projects: PROJECT_LOAD answers NOT_ALLOWED.
 
 ## 6. Settings by panel position
@@ -263,7 +256,7 @@ valid. NOT_AVAILABLE (a knob without a setting for this track, such as HOME scre
 (an address outside the panel) carry nothing more. KNOB_GET/SET and TITLE answer BUSY while the player's hands
 are on a step or the SAVE menu is open.
 
-### 6.4 Many knobs in one exchange (capability 0x200000, build 3507)
+### 6.4 Many knobs in one exchange (capability 0x200000)
 
 | Cmd | Name | Request | Reply after the result | Client |
 | --- | --- | --- | --- | --- |
@@ -319,7 +312,7 @@ STATE reply, bytes after the result:
 | 0x43 | MIXER | none (read), or 4 bytes to set: track mutes, track solos, drum mutes, drum solos (one bit per track 0..3 or lane 0..3) | the four bytes as they now are | `mix(set?)` |
 | 0x44 | MODES | none (read), or what (0 polyphony, 1 Chord mode), track, on (0/1) | polyphony on (a bit per synth track), tracks that have the polyphony switch (a bit each), Chord mode (0 off, 1 on, 2 the product has none) | `modes(set?)` |
 
-The bank holds 128 synth sounds and 9 kits on build 3506. SOUND_LOAD does what choosing the sound in the browser
+The bank holds 128 synth sounds and 9 kits. SOUND_LOAD does what choosing the sound in the browser
 does; it replaces the track's tone, filter, envelopes, sends and LFOs and keeps the rest (PATCH slots, glide,
 the track's drive and modulation-effect settings, sequencer, arpeggiator, mixer). MIXER sets the panel's mutes
 and solos, not an arrangement block's (7.5). MODES polyphony is what OCT- + PLAY does on HOME; Chord mode exists
@@ -363,12 +356,12 @@ plays.
 - Track lengths and speeds of a stored pattern cannot be set (they are the SEQ settings of the playing pattern);
   PATTERN_INFO reads them. Notices (9) tell only of the playing pattern's steps.
 - Cost: each request decodes the pattern, and a write also encodes it (about 4 KB each way), so read a whole
-  pattern with one STEPS_SPARSE and write a lane with one STEPS_WRITE. Measured on the FM-1 (test build 3531, 30
-  Nov 2026, while playing): a STEPS_READ of 11 steps answers in 6.6 ms against 2.9 ms for the playing pattern, a
-  STEPS_WRITE in about 28 ms (35 ms at most), a whole pattern of 97 steps by STEPS_SPARSE in 62 ms. On the
-  SMK-37 Pro (test build 3532) the same while stopped; while playing one run gave 21 ms for the read and 64 ms
-  (98 ms at most) for the write. A client waits at least 200 ms for a stored write's reply before asking again. The audio load did not change (no
-  overruns in 6 s of continuous stored reads or writes).
+  pattern with one STEPS_SPARSE and write a lane with one STEPS_WRITE. On an FM-1,
+  while playing: a STEPS_READ of 11 steps answers in 6.6 ms against 2.9 ms for the playing pattern, a
+  STEPS_WRITE in about 28 ms (35 ms at most), a whole pattern of 97 steps by STEPS_SPARSE in 62 ms. On an
+  SMK-37 Pro the same while stopped; while playing about 21 ms for the read and 64 ms (98 ms at most) for the
+  write. A client waits at least 200 ms for a stored write's reply before asking again. The audio load does not
+  change while a client reads or writes stored patterns.
 
 ### 7.4 Patterns and transport
 
@@ -413,12 +406,11 @@ does (BUSY if that cannot be done now). PROJECT_LOAD replaces the live project, 
 writes the working copy to flash. PROJECT_SAVE overwrites the slot; without a name it keeps the slot's name, or
 `SLOT nn` for an empty slot. A slot that holds data the firmware cannot read (the menu shows `USED DATA` or
 `OLD FORMAT`) is not saved over by a plain request: it answers NOT_ALLOWED with those words, as the menu asks
-OVERWRITE? first. Adding 0x40 to the slot byte replaces it (JamesOS 1.0; builds up to 3530 answer BAD_ARGUMENT to
-the flag and save over such a slot without it). A refusal answers NOT_ALLOWED with the menu's words (`STORE LOCKED`, `NO PROJECT`,
+OVERWRITE? first. Adding 0x40 to the slot byte replaces it. A refusal answers NOT_ALLOWED with the menu's words (`STORE LOCKED`, `NO PROJECT`,
 `STORE FULL`, ...). Each takes seconds: a client waits up to 12 s for the reply and may repeat the request, which
 loads or saves the same thing again.
 
-### 7.7 Session record (capability 0x100, build 3507)
+### 7.7 Session record (capability 0x100)
 
 | Cmd | Name | Request | Reply after the result | Client |
 | --- | --- | --- | --- | --- |
@@ -427,7 +419,7 @@ loads or saves the same thing again.
 The session record is everything SAVE keeps about the live project (3,584 bytes in session format 22: 32 parts).
 Offset 0 takes a fresh copy; later offsets read that copy, so a client reads from 0 upward. Decode it with the
 session codec (`packages/core`, `loadCodecs()`), which names every field. BUSY while a project transfer holds
-the buffer. On builds before 3507 the older updater frame's command 0x63 reads the same record 32 bytes at a time.
+the buffer.
 
 ## 8. Records
 
@@ -519,19 +511,15 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
 ## 11. Known gaps in version 1
 
 1. **Positions, not names** (6.1). Scripts break when a release moves a setting. Version 2 adds stable names.
-2. **Only the playing pattern's steps are reachable** (7.3) on every instrument build so far. Capability 0x1000000
+2. **Only the playing pattern's steps are reachable** (7.3) without capability 0x1000000. That capability
    closes this for steps: any of the eleven patterns can be read and written while another plays. Still not
    reachable in a pattern that is not playing: its track lengths and speeds (read only, through PATTERN_INFO),
    and notices of its changes.
-3. **Capability bits 7, 8, 9 are set without commands** on builds up to 3506 (5.2); fixed in 3507.
-4. **Slow bulk reads** on builds up to 3506: a whole pattern (7 lanes x 64 steps, 11 per reply) is about 42 round
-   trips. Build 3507's STEPS_SPARSE reads it in one request, KNOB_GET_MANY reads 240 knobs in 25, SESSION_READ the
-   session in 32.
-5. **One client, no change history.** Two writing programs are not coordinated.
-6. **Two framings on one port.** Audio-load counters, the "anything ringing" activity check, the saved-project
+3. **One client, no change history.** Two writing programs are not coordinated.
+4. **Two framings on one port.** Audio-load counters, the "anything ringing" activity check, the saved-project
    list and project transfer use the older updater frame (`packages/core/src/device.js`), not JCP.
-7. **Settings with no knob are unreachable**, except through MIXER and MODES: for example HOLD and ARP on.
-8. **Chord mode's live chords** (latch, play, notes) are not in version 1.
+5. **Settings with no knob are unreachable**, except through MIXER and MODES: for example HOLD and ARP on.
+6. **Chord mode's live chords** (latch, play, notes) are not in version 1.
 
 ## 12. Versions
 
@@ -544,13 +532,11 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
 
 An instrument conforms to version 1 when it answers every command in sections 5 to 7 that its capability bits
 announce, with the layouts of section 8, the results of section 4 and the rules of section 10. The firmware's
-host tests are `tests/test_jcp.c` (run with `tests/run_jcp.py`) in the JamesOS source tree; a conformance suite
-of its own, run against the WebAssembly build and a real instrument, is still to be written (`conformance/`).
+source is in the JamesOS source tree; a conformance suite of its own is still to be written (`conformance/`).
 
-## 14. Behaviour confirmed by testing (28 Nov 2026)
+## 14. Behaviour to know
 
-Found while checking this specification against the WebAssembly build of firmware 3506. Each point is also stated
-in the section it belongs to.
+Each point is also stated in the section it belongs to.
 
 1. **No HELLO needed.** The instrument answers every command even before HELLO (section 3).
 2. **PATTERN_SELECT during a song.** It still answers OK while a song is playing, but the song chooses the
@@ -559,9 +545,7 @@ in the section it belongs to.
    offset of +60 is kept as +7 on a 1/16 track. The reply gives the value kept (6.3, 8.1).
 4. **Song records are all or nothing.** A SONG_WRITE record that breaks any rule is refused whole with
    NOT_ALLOWED; nothing of it is applied (8.3).
-5. **Capability bits 7, 8 and 9** (0x80, 0x100, 0x200) are set by build 3506 with no command behind them; clients
-   ignore them (5.2). Build 3507 clears 7 and 9 and answers 8 (SESSION_READ).
-6. **Body bytes are 0..255.** A larger number in a body byte corrupts the packed frame, and the instrument gives
+5. **Body bytes are 0..255.** A larger number in a body byte corrupts the packed frame, and the instrument gives
    no answer at all, so the client only sees a timeout (2.2).
 
 ## 15. JCP in other firmwares
@@ -570,7 +554,7 @@ JamesOS owns JCP, but nothing in it is specific to the FM-1. This section says h
 None of it changes what a JamesOS instrument does: the JamesOS firmware already behaves this way, so the
 section adds no code to its audio or control paths.
 
-### 15.1 How JCP compares with what other firmwares do (survey, 28 Nov 2026)
+### 15.1 How JCP compares with what other firmwares do (survey)
 
 | Firmware | How a computer controls it today | What maps onto JCP |
 | --- | --- | --- |

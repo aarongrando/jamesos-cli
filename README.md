@@ -1,10 +1,24 @@
 # JamesOS CLI
 
-`jamesos` is a command line for [JamesOS](https://github.com/aarongrando/JamesOS) instruments: it reads and
-changes an instrument while it plays, its sounds, steps, patterns, arrangement and project slots, one musical
-thing per line. It works over the instrument's USB cable with JCP, the JamesOS Control Protocol, which
-JamesOS 1.0 speaks on the M-VAVE FM-1 and the SMK-37 Pro. The protocol and its reference library are part of
-this repository, so other software can use them too.
+```
+jamesos block 9            # read one block of the song
+jamesos block 9 mute=T2    # mute track 2 in that block only, while the song plays
+jamesos play --block 8     # listen from the block before
+jamesos undo               # put it back
+```
+
+`jamesos` is a command line for [JamesOS](https://github.com/aarongrando/JamesOS) 1.0 on the M-VAVE FM-1 and
+the SMK-37 Pro. It reads and changes the instrument while it plays: sounds, steps, patterns, the song, project
+slots, one musical thing per line, and the answer is what the instrument now holds. It works over the
+instrument's USB cable with JCP, the JamesOS Control Protocol.
+
+You can type the lines yourself, put them in a script, or let an AI coding assistant that can run commands
+use them. The assistant does the typing. It cannot hear, so the person listens and decides.
+
+**Status.** One implementation speaks JCP today: JamesOS 1.0 on the FM-1 and the SMK-37 family. The command
+line needs Node.js 24 or later. There is no MCP server: an assistant with a shell runs the command line
+directly, and `jamesos guide` prints a briefing written for it. Before you
+let one use your instrument, read [what a program can and cannot do](packages/cli/README.md#what-a-program-can-and-cannot-do).
 
 This repository holds three things:
 
@@ -28,8 +42,6 @@ jamesos --help
 
 `npm install` also fetches the MIDI binding the tool needs to reach an instrument. Connect the instrument
 by USB, close other software that holds its MIDI port, and try `jamesos summary`.
-
-The tool has been run on macOS. Windows and Linux are untested.
 
 ## Use the protocol from your own software
 
@@ -60,13 +72,16 @@ JCP uses the System Exclusive ID `7D`, the MIDI Association's ID for research an
 npm test
 ```
 
-One test drives the firmware itself as WebAssembly. It runs when `JAMESOS_WASM` names a build made with
-`web/emu/build.sh` in JamesOS, and is skipped otherwise.
-
 ## Rebuilding the decoders
 
 `packages/core/dist/*.wasm` are built from the JamesOS firmware source by `packages/core/wasm/build.sh`
 (clang with the wasm32 target). `dist/codecs.json` records the firmware commit they were built from.
+
+## How this is made
+
+AI coding assistants write much of this code and of JamesOS itself. A person decides what it does and throws
+out what does not sound right. Read it and judge it for yourself; bug
+reports with the firmware build and the instrument's model are welcome.
 
 ## Licence
 

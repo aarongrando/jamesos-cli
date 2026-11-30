@@ -36,12 +36,13 @@ function cstring(b, at) { let end = at; while (end < b.length && b[end]) ++end; 
 
 /** JCP's SysEx ID: 7D, the MIDI Association's ID for research and other non-commercial use. */
 export const JCP_ID = 0x7d;
-/** Test builds up to 3528 used 7C. A client still reads it, and tries it when a unit does not answer under 7D. */
+/** The ID before 7D. A client still reads it, and tries it when a unit does not answer under 7D. */
 export const JCP_ID_BEFORE = 0x7c;
 export const isJcpFrame = bytes => (bytes[1] === JCP_ID || bytes[1] === JCP_ID_BEFORE) && bytes[2] === 0x4a && bytes[3] === 0x43;
 
-export function encodeJcp(cmd, body = [], seq = 0, client = 0, id = JCP_ID) {
-  const head = [1, client << 2, seq & 255, cmd, body.length & 255, body.length >> 8, ...body];
+/** A request (`kind` 0, the default); a bridge that answers in the unit's place passes 1 for a reply. */
+export function encodeJcp(cmd, body = [], seq = 0, client = 0, id = JCP_ID, kind = 0) {
+  const head = [1, client << 2 | kind, seq & 255, cmd, body.length & 255, body.length >> 8, ...body];
   return Uint8Array.from([0xf0, id, 0x4a, 0x43, ...pack7([...head, check(head)]), 0xf7]);
 }
 /** @returns {{kind: number, client: number, seq: number, cmd: number, body: number[], id: number} | null} */
