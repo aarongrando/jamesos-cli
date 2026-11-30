@@ -1,0 +1,17 @@
+{
+  "name": "jamesos-jcp",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "description": "The JamesOS Control Protocol (JCP): its specification, the reference client library and the jamesos command line",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/cli"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces"
+  }
+}

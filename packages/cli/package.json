@@ -1,0 +1,24 @@
+{
+  "name": "jamesos",
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "description": "Command-line control for JamesOS instruments over the JamesOS Control Protocol",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@jamesos/core": "0.1.0"
+  },
+  "bin": {
+    "jamesos": "./src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aarongrando/jamesos-jcp.git",
+    "directory": "packages/cli"
+  }
+}

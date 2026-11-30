@@ -1,0 +1,10 @@
+node_modules/
+dist/
+# the built WebAssembly codec is kept, so building the JavaScript needs no compiler
+!packages/core/dist/
+packages/core/dist/*
+!packages/core/dist/*.wasm
+!packages/core/dist/codecs.json
+!packages/core/dist/session-schema.json
+*.log
+.DS_Store

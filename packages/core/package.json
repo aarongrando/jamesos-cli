@@ -1,0 +1,30 @@
+{
+  "name": "@jamesos/core",
+  "version": "0.1.0",
+  "scripts": {
+    "test": "node --test test/session.test.mjs test/device.test.mjs test/project.test.mjs",
+    "build:wasm": "sh wasm/build.sh"
+  },
+  "license": "GPL-3.0-only",
+  "description": "JamesOS Control Protocol (JCP) reference client: protocol, command set, change history, data model",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/node.js",
+    "./session": "./src/session.js",
+    "./project": "./src/project.js",
+    "./device": "./src/device.js",
+    "./agent": "./src/agent.js",
+    "./emulator": "./src/emulator.js"
+  },
+  "optionalDependencies": {
+    "@julusian/midi": "^3.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aarongrando/jamesos-jcp.git",
+    "directory": "packages/core"
+  }
+}

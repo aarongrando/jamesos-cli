@@ -1,0 +1,1 @@
+{"firmware_commit": "50edef8", "sources": "firmware/src: instrument_session_v17.h, pattern_compressed_project.c, pattern_project.c, pattern_storage_codec.c, pattern_bank.c, pattern_song.c"}
