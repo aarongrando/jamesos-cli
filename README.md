@@ -77,12 +77,6 @@ npm test
 `packages/core/dist/*.wasm` are built from the JamesOS firmware source by `packages/core/wasm/build.sh`
 (clang with the wasm32 target). `dist/codecs.json` records the firmware commit they were built from.
 
-## How this is made
-
-AI coding assistants write much of this code and of JamesOS itself. A person decides what it does and throws
-out what does not sound right. Read it and judge it for yourself; bug
-reports with the firmware build and the instrument's model are welcome.
-
 ## Licence
 
 GPL-3.0-only, the same as JamesOS; see `LICENSE`.
