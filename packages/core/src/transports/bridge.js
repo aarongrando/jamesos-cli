@@ -10,6 +10,7 @@ export function openBridge(url) {
   return {
     name: base,
     send(bytes) {
+      if (bytes[0] !== 0xf0) { fetch(`${base}/midi`, { method: 'POST', body: bytes }).catch(() => {}); return; }   // short MIDI (a program change): no reply
       const jcp = isJcpFrame(bytes);
       fetch(`${base}/${jcp ? 'jcp' : 'sysex'}`, { method: 'POST', body: bytes })
         .then(r => r.ok ? r.arrayBuffer() : null).then(b => { if (b) for (const m of split(new Uint8Array(b))) listener?.(m); })

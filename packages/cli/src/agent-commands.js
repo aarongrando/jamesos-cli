@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { Unit, openUnit, listPorts, SPARSE_LANES, filterAlias, parseBlockChange } from '@jamesos/core';
+import { Unit, openUnit, listPorts, SPARSE_LANES, filterAlias, parseBlockChange, ENGINE_SOUND, ENGINE_LIST, engineName } from '@jamesos/core';
 import { NO_SAVE, noSaveSet } from './no-save.js';
 
 // The undo journal: what each changing command replaced, newest last, a list for each unit. Kept in the user's
@@ -22,8 +22,16 @@ Playing and editing (plain text out; add --json for JSON):
   jamesos names [FILTER]                setting names for get and set, with ranges and choices
   jamesos get NAME... [--track N]       read settings by name
   jamesos set NAME=VALUE... [--track N] set settings by name; numbers, or a choice's text ("lfo1.target=FILTER FREQUENCY")
-  jamesos sounds                        the sound bank and kits, numbered
+  jamesos sounds                        the SOUND BANK, numbered: 128 synth sounds (tracks 1..3) and 9 kits (track 4)
   jamesos sound load NAME|NUMBER --track N
+                                        load a sound of the bank onto a track: tone, filter, envelopes, sends,
+                                        LFOs and the engine. The bank is one list; the ENGINE each track plays
+                                        (summary shows it) is another: SNARE, KICK, 2 OP FM are engines.
+  jamesos engine list [--track N]       what each track can play and plays now: the engines of tracks 1..3,
+                                        and the three sounds of each drum lane
+  jamesos engine set NAME --track N     set a synth track's engine (SNARE, "2 OP FM"); the track's settings stay
+  jamesos drums                         the sound each drum lane plays, and the three it can play
+  jamesos drums set NAME...             give lanes other sounds: each name is one lane's (CLAP is lane 2's)
   jamesos lane read [--track N [--lane N]] [--pattern N]
                                         steps in notation; without --track, every lane of the playing pattern
   jamesos lane write --track N [--lane N] "NOTATION" [--add] [--pattern N]
@@ -66,7 +74,7 @@ Playing and editing (plain text out; add --json for JSON):
   --device emu:PATH                     the firmware as WebAssembly instead of a unit (nothing touches hardware)
 `;
 
-const AGENT = new Set(['summary', 'status', 'names', 'get', 'set', 'sounds', 'lane', 'pattern', 'song', 'block', 'play', 'stop', 'mute', 'solo', 'undo', 'snapshot', 'guide']);
+const AGENT = new Set(['summary', 'status', 'names', 'get', 'set', 'sounds', 'engine', 'drums', 'lane', 'pattern', 'song', 'block', 'play', 'stop', 'mute', 'solo', 'undo', 'snapshot', 'guide']);
 
 /** The command if it is one of these, else null (the low-level commands handle it). Validates before opening MIDI. */
 export function prepareAgentCommand(a) {
@@ -102,14 +110,53 @@ export function prepareAgentCommand(a) {
         return out(lines(r) + (warn ? `\n${warn}` : ''), warn ? { ...r, warning: warn } : r); } };
   }
   if (command === 'sounds') return { run: async u => {
-    const s = await u.soundList(), g = {};
+    const s = await u.soundList(), g = {}, noBank = ENGINE_LIST.synth.map(engineName).filter(e => ENGINE_SOUND[e] === undefined);
     for (const x of s.synth) (g[x.group] ??= []).push(`${x.i + 1} ${x.name}`);
-    return out(Object.entries(g).map(([k, v]) => `${k}: ${v.join(', ')}`).join('\n') + `\nKITS (track 4): ${s.kits.map(k => `${k.i + 1} ${k.name}`).join(', ')}`, s);
+    const text = [`SOUND BANK, for sound load NAME --track 1..3 (${s.synth.length} sounds):`,
+      ...Object.entries(g).map(([k, v]) => `${k}: ${v.join(', ')}`),
+      `KITS, for sound load NAME --track 4 (${s.kits.length}): ${s.kits.map(k => `${k.i + 1} ${k.name}`).join(', ')}`,
+      `Not in this list: each track's ENGINE (summary shows it): jamesos engine list, jamesos engine set NAME --track N.` +
+        ` No sound of the bank plays ${noBank.join(', ')}: those are reached with engine set.`];
+    return out(text.join('\n'), { ...s, engines_without_bank_sound: noBank });
   } };
+  // The four drum lanes, one line each: the three sounds a lane can play, the one it plays now marked.
+  const laneLines = lanes => lanes.map(l => `  lane ${l.lane}  ${l.choices.map(c => c === l.name ? `*${c}` : c).join('  ')}${l.name ? '' : '  (the unit does not say which)'}`);
+  const DRUMS_HEAD = 'DRUM SOUNDS (track 4): each lane plays one of three, * now. Set one: jamesos drums set NAME';
+  if (command === 'drums') {
+    if (!sub) return { run: async u => { const lanes = await u.drumLanes(); return out([DRUMS_HEAD, ...laneLines(lanes)].join('\n'), { lanes }); } };
+    if (sub !== 'set' || !rest.length) throw new Error('usage: jamesos drums   or   jamesos drums set NAME... (KICK2, CLAP, CHAT, TOM...)');
+    return { change: { kind: 'drums' }, label: `drums set ${rest.join(' ')}`,
+      run: async u => { const lanes = await u.setDrumVoices(rest); return out([DRUMS_HEAD, ...laneLines(lanes)].join('\n'), { lanes }); } };
+  }
+  if (command === 'engine') {
+    if (sub === 'list') return { run: async u => {
+      const synth = [1, 2, 3].filter(t => !track || track === t), text = [], json = {};
+      if (synth.length) {
+        const list = await u.engines(synth[0]), now = [];
+        for (const t of synth) now.push({ track: t, engine: await u.engine(t) });
+        const rows = list.map(e => ({ engine: e.name, program: e.program, bank_sound: ENGINE_SOUND[e.name] !== undefined, tracks: now.filter(n => n.engine === e.name).map(n => n.track) }));
+        text.push(`SYNTH ENGINES (track${synth.length > 1 ? 's 1 to 3' : ` ${synth[0]}`}): <- the track that plays it now. Set one: jamesos engine set NAME --track N`,
+          ...rows.map(r => `  ${r.engine}${r.tracks.length ? `${' '.repeat(14 - r.engine.length)}<- track ${r.tracks.join(', ')}` : ''}`));
+        Object.assign(json, { engines: rows, tracks: now });
+      }
+      if (!track || track === 4) { const lanes = await u.drumLanes(); text.push(DRUMS_HEAD, ...laneLines(lanes)); json.lanes = lanes; }
+      return out(text.join('\n'), json);
+    } };
+    if (sub === 'set') {
+      if (!track || track === 4 || rest.length !== 1) throw new Error('usage: jamesos engine set NAME --track 1..3  (a name of two words in quotes: "2 OP FM")');
+      return { change: { kind: 'engine', track }, label: `engine set ${rest[0]} (track ${track})`,
+        run: async u => { const now = await u.setEngine(track, rest[0]); return out(`track ${track}: engine ${now}`, { track, engine: now }); } };
+    }
+    throw new Error('engine must be list or set');
+  }
   if (command === 'sound') {
     if (!track) throw new Error('usage: jamesos sound load NAME --track N');
     return { change: { kind: 'sound', track }, label: `sound load ${rest[0]} (track ${track})`,
-      run: async u => { const s = await u.loadSound(track, rest[0]); return out(`track ${track}: ${s.name}${s.group ? ` (${s.group})` : ''}`, { track, number: s.i + 1, ...s }); } };
+      run: async u => {
+        const s = await u.loadSound(track, rest[0]);
+        const engine = track < 4 ? `; the track played the engine ${s.engine} before (undo puts it back)` : '';
+        return out(`track ${track}: ${s.name}${s.group ? ` (${s.group})` : ''}${engine}`, { track, number: s.i + 1, ...s });
+      } };
   }
   if (command === 'lane') {
     if (sub === 'read') return { run: async u => {

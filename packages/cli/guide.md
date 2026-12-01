@@ -29,7 +29,6 @@ once, then use `jamesos --help` for the exact commands.
 5. After a change, say what you did in musical words, and what the instrument answered. `set` prints the value the
    instrument kept, which can differ from what you asked (it uses the nearest value the knob has). It prints the
    screen's text and the knob's number, such as `LP 1.5K (40)`.
-6. You cannot hear the instrument. Do not claim a change sounds good; say what changed and let the person listen.
 
 ## A good working loop
 
@@ -60,10 +59,30 @@ one `song write` for the whole arrangement over many small calls.
   - a frequency: `filter.lowpass=800`, `filter.cutoff="HP 1.5K"`
   - `filter.cutoff=open`
   It reads back with all three: `LP 566 (31, low-pass 50%)`. `global.filter.*` works the same way.
-- `jamesos sounds` lists the 128 sounds by group and the 9 kits. `jamesos sound load NAME --track N` loads one.
-  Loading a sound replaces the track's tone, filter, envelopes, sends and LFOs; it keeps the patches, glide,
-  sequencer and mix. So load the sound first, then make your own changes.
-- The instrument does not report which sound is loaded, only the engine that plays it (`2 OP FM`, `WAVETABLE`).
+- Three things make a track's sound, and each has its own command. Find out which one a request means before
+  you answer that something cannot be done.
+  - The ENGINE is the synthesis a track plays: `SNARE`, `KICK`, `2 OP FM`, `MODAL`. `jamesos summary` shows it
+    after each track's number. `jamesos engine list` shows the 24 a synth track can play, which track plays which, and the
+    drum lanes' sounds; `jamesos engine set SNARE --track 2` sets one. Only the engine changes; the track's settings stay.
+  - The SOUND BANK is 128 ready-made sounds for tracks 1 to 3 and 9 kits for track 4: `jamesos sounds`, and
+    `jamesos sound load NAME --track N`. A sound brings its engine with it and replaces the track's tone, filter,
+    envelopes, sends and LFOs; it keeps the patches, glide, sequencer and mix. So load the sound first, then make
+    your own changes. The load says which engine the track played before.
+  - The SETTINGS are everything `get` and `set` reach.
+- A name tells you which list it is from. `SNARE`, `KICK` and `HI HAT` are engines and no sound of the bank plays
+  them, so `sound load SNARE` is refused and `engine set SNARE --track N` is the way. The instrument's source
+  code writes engines as `PL SNARE`; the screen and these commands leave the `PL` off, and both spellings are
+  accepted. A track playing `SNARE` is a synth track playing a snare engine, not the drum kit.
+- The drum kit (track 4) has one engine and four lanes. Each lane plays one of three sounds: lane 1 KICK1, KICK2
+  or KICK3; lane 2 SNARE, CLAP or RIM; lane 3 OHAT, CHAT or PHAT; lane 4 CYMB, PERC or TOM. `jamesos drums` shows
+  which, and `jamesos drums set CLAP TOM` changes them (each name belongs to one lane). A kit from the bank
+  changes the character of all of them; it does not change which sound a lane plays.
+- Older firmware. JamesOS 1.0 (build 3536) has no command for the engine or for a lane's sound. `engine set`
+  then sends a MIDI program change on the track's MIDI channel, so that channel must not be OFF
+  (`jamesos get global.midi.channel.track1`; the command says so when it is). `drums` still reads the lanes;
+  `drums set` is refused and the person changes the lane's sound by hand. The commands tell you which case you
+  are in; you do not need to check the build first.
+- The instrument does not report which sound of the bank is loaded, only the engine (`2 OP FM`, `WAVETABLE`).
   Keep a note of the sounds you load. "Go back to the sound before" is `jamesos undo N` on that `sound load`.
 
 ## Movement: LFOs, patches, SONG A and B
@@ -150,8 +169,8 @@ pattern and bar count cannot, and neither can `song write`: stop first.
   is refused with STORE FULL.
 - A muted drum lane still uses processing time. To lighten a busy pattern, remove the lane's steps.
 - `jamesos undo` remembers the last 30 changing commands for each instrument. Undoing a lane puts the steps back in the
-  pattern they came from, playing or not. Undoing a `sound load` puts back the engine and what the load replaced, and leaves the
-  settings a load does not touch as they are now. A kit change is undone by its settings only; load the kit again
+  pattern they came from, playing or not. Undoing a `sound load` puts back the engine and the settings the load replaced, and leaves the
+  settings a load does not touch as they are now. Undoing an `engine set` or a `drums set` puts back the engine or the lanes' sounds. A kit change is undone by its settings only; load the kit again
   by name if needed.
 - A snapshot holds every setting, the playing pattern's steps, the song and the mutes. It does not hold the other
   patterns' steps. `jamesos snapshot restore FILE` puts all of it back, replacing everything done since;

@@ -192,8 +192,9 @@ Reply after the result byte:
 | 22 | 0x400000 | STEPS_SPARSE, streamed (7.3, 2.4) |
 | 23 | 0x800000 | PING carries the dropped-request and lost-reply counters (7.1) |
 | 24 | 0x1000000 | Steps of any pattern: the pattern byte of STEPS_READ, STEPS_WRITE and STEPS_SPARSE, and PATTERN_INFO with a pattern (7.3, 7.4). |
+| 25 | 0x2000000 | ENGINE, ENGINE_SET, DRUM_VOICE, DRUM_VOICE_SET (7.2) |
 
-JamesOS 1.0 answers 0x1FFF13D (bits 0, 2 to 5, 8 and 12 to 24). A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
+JamesOS 1.0 answers 0x1FFF13D (bits 0, 2 to 5, 8 and 12 to 24); firmware after it adds bit 25. A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
 projects: PROJECT_LOAD answers NOT_ALLOWED.
 
 ## 6. Settings by menu position
@@ -309,6 +310,10 @@ STATE reply, bytes after the result:
 | --- | --- | --- | --- | --- |
 | 0x73 | SOUND_NAME | track, number | count of sounds for that track, name z, group z (`KITS` on track 3) | `soundName()` |
 | 0x74 | SOUND_LOAD | track, number | none | `soundLoad()` |
+| 0x45 | ENGINE | track; or track, place | place, engines in the track's list, MIDI program, place of the track's engine now, name z | `engine(track, place?)` (capability 0x2000000) |
+| 0x46 | ENGINE_SET | track, place | as ENGINE, for the engine set | `engineSet(track, place)` |
+| 0x47 | DRUM_VOICE | lane 0..3; or lane, choice 0..2 | choice, choices (3), the lane's choice now, name z | `drumVoice(lane, choice?)` (capability 0x2000000) |
+| 0x48 | DRUM_VOICE_SET | lane, choice | as DRUM_VOICE, for the choice set | `drumVoiceSet(lane, choice)` |
 | 0x43 | MIXER | none (read), or 4 bytes to set: track mutes, track solos, drum mutes, drum solos (one bit per track 0..3 or lane 0..3) | the four bytes as they now are | `mix(set?)` |
 | 0x44 | MODES | none (read), or what (0 polyphony, 1 Chord mode), track, on (0/1) | polyphony on (a bit per synth track), tracks that have the polyphony switch (a bit each), Chord mode (0 off, 1 on, 2 the product has none) | `modes(set?)` |
 
@@ -317,6 +322,27 @@ does; it replaces the track's tone, filter, envelopes, sends and LFOs and keeps 
 the track's drive and modulation-effect settings, sequencer, arpeggiator, mixer). MIXER sets the instrument's mutes
 and solos, not an arrangement block's (7.5). MODES polyphony is what OCT- + PLAY does on HOME; Chord mode exists
 on the SMK-37 Pro only.
+
+**Engine, sound and settings are three things.** A track's *engine* is the synthesis it plays (`SNARE`,
+`2 OP FM`, `PLAITS KIT`). A *sound* of the bank is an engine together with a tone, filter, envelopes, sends and
+LFOs. SOUND_LOAD sets all of those; ENGINE_SET sets the engine and nothing else, as the instrument's own engine
+control does. Each track has a list of the engines it takes: a synth track the 24 synthesis engines, the drum
+track its one kit engine. ENGINE with only a track answers for the engine the track plays now; with a place
+(0-based) it answers for that place of the list, so a client reads the whole list with `count` requests. Its
+name is the text the HOME page writes. `MIDI program` is the number a MIDI program change on the track's channel
+carries to select the same engine (52 to 75 for the synth engines of JamesOS); a client uses that on firmware
+without this capability, where the track's MIDI channel must then not be OFF. Three engines (`KICK`, `SNARE`,
+`HI HAT`) are played by no sound of the bank, so ENGINE_SET or a program change is the only way to them.
+
+Each of the kit's four lanes plays one of three sounds: lane 0 `KICK1`, `KICK2`, `KICK3`; lane 1 `SNARE`,
+`CLAP`, `RIM`; lane 2 `OHAT`, `CHAT`, `PHAT`; lane 3 `CYMB`, `PERC`, `TOM`. DRUM_VOICE reads a lane's choice
+and the name of any choice; DRUM_VOICE_SET sets it. A kit of the bank (SOUND_LOAD on the drum track) does not
+change the choices. Without the capability a lane's sound can still be read: KNOB_GET on the kit level screen
+(track 3, PATCH page, screen 3, knob = lane) carries it as the knob's label.
+
+ENGINE_SET and DRUM_VOICE_SET answer BUSY while a hand is on a step or the SAVE menu is open (DRUM_VOICE_SET also
+while a step's retrigger is being edited), BAD_ARGUMENT for a place or choice outside the list, and are not told
+back as notices. A place outside the list answers BAD_ARGUMENT to ENGINE as well.
 
 ### 7.3 Steps
 
@@ -518,7 +544,7 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
 3. **One client, no change history.** Two writing programs are not coordinated.
 4. **Two framings on one port.** Audio-load counters, the "anything ringing" activity check, the saved-project
    list and project transfer use the older updater frame (`packages/core/src/device.js`), not JCP.
-5. **Settings with no knob are unreachable**, except through MIXER and MODES: for example HOLD and ARP on.
+5. **Settings with no knob are unreachable**, except through MIXER, MODES and, with capability 0x2000000, ENGINE_SET and DRUM_VOICE_SET: for example HOLD and ARP on.
 6. **Chord mode's live chords** (latch, play, notes) are not in version 1.
 
 ## 12. Versions
@@ -527,6 +553,7 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
   bytes it does not know at the end of a body, notices it does not know, and capability bits it does not know.
 - A change to an existing field's meaning is a new major version, negotiated with HELLO's version range.
 - Commands 0x78..0x7F are free for experiments and are not part of this specification.
+- Capability 0x2000000 (engines and drum lane sounds) is the first addition after JamesOS 1.0.
 
 ## 13. Conformance
 
@@ -588,6 +615,7 @@ and 15.3 below.
 | Transport | TRANSPORT | 0x20 |
 | Steps | STEPS_READ, STEPS_WRITE; optionally STEPS_SPARSE; optionally a pattern number in all three | 0x4, 0x400000, 0x1000000 |
 | Patterns and arrangement | PATTERN_SELECT, PATTERN_INFO, SONG_READ, SONG_WRITE; optionally BLOCK_READ / BLOCK_WRITE | 0x8, 0x10, 0x80000 |
+| Sounds | SOUND_NAME, SOUND_LOAD; optionally ENGINE, ENGINE_SET, DRUM_VOICE, DRUM_VOICE_SET | 0x4000, 0x2000000 |
 | Projects | PROJECT_INFO, PROJECT_LOAD, PROJECT_SAVE | 0x100000 |
 | Notices | the notices of section 9 | 0x10000 |
 

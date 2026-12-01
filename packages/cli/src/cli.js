@@ -20,8 +20,8 @@ Inspecting and low-level control (JSON out):
                                        (--out also writes the project file as the unit saved it)
   jamesos decode <FILE>                a session capture (.bin) or a project file (.psc3, .jproject)
   jamesos live                         units that answer the control protocol (test firmware): what they report
-  jamesos sound list --track N          list numbered sounds (kits on track 4)
-  jamesos sound load NUMBER --track N   load a sound while the sequencer plays
+  jamesos sound list --track N          list the sound bank's numbered sounds (kits on track 4); not the synth engines
+  jamesos sound load NUMBER --track N   load a bank sound by number while the sequencer plays (an engine is not a bank sound)
   jamesos knob list PAGE SCREEN --track N
   jamesos knob get PAGE SCREEN KNOB --track N
   jamesos knob set PAGE SCREEN KNOB VALUE --track N

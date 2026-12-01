@@ -11,7 +11,10 @@ before it touches the unit.
 ```sh
 export JAMESOS_DEVICE="FM-1 JamesOS"        # once per shell; otherwise the only connected unit is used
 jamesos summary                              # the whole project: tempo, effects, tracks, steps, song
-jamesos sound load "SINE WGHT" --track 1
+jamesos sound load "SINE WGHT" --track 1     # a sound of the bank: its engine, tone, filter, envelopes, sends, LFOs
+jamesos engine list                          # what each track can play and plays now, drum lanes included
+jamesos engine set SNARE --track 3           # only the engine; the track's settings stay
+jamesos drums set CLAP TOM                   # the sound a drum lane plays, one of three for each lane
 jamesos snapshot save                        # a way back before anything big
 jamesos set filter.cutoff="LP 1.5K" "lfo1.target=FILTER FREQUENCY" lfo1.rate="1 bar" track.level=70% --track 1
 jamesos lane write --track 1 "1:A2/110/2 9:E3+3+7~50%"
@@ -71,7 +74,7 @@ For a person deciding whether to let an AI assistant use this tool. Each line be
   needs `--replace-used`. A load throws away unsaved edits. Other commands send only JCP frames and the updater's
   read-only questions (identity, session, the saved-project list and a project read).
 - **Undo is a convenience on this computer, not a safety net for everything.**
-  - It records what these commands replace: `set`, `sound load`, `lane write`, `song write`, `block`, `mute` and
+  - It records what these commands replace: `set`, `sound load`, `engine set`, `drums set`, `lane write`, `song write`, `block`, `mute` and
     `solo`, and `snapshot restore`. It does not record `pattern`, `play` and `stop`, the low-level commands (`knob
     set`, `steps write`, `poly`, `transport`, `panel`), or a project save or load, so none of those can be undone.
   - The journal is the file `~/.jamesos/undo.json` (or `$JAMESOS_HOME/undo.json`), the last 30 changes for each

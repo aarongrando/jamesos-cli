@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { parseSong, songText, openUnit, knobValue, filterAlias, Unit } from '@jamesos/core';
+import { parseSong, songText, openUnit, knobValue, filterAlias, Unit, ENGINE_LIST, DRUM_VOICES, engineProgram, engineName } from '@jamesos/core';
 import { prepareAgentCommand } from '../src/agent-commands.js';
 
 const cmd = (...words) => { const a = { _: [] }; for (let i = 0; i < words.length; ++i) { const w = words[i]; if (w.startsWith('--')) { const k = w.slice(2); if (['json', 'add', 'yes', 'replace-used', 'loop-at-end', 'pattern-mode', 'list'].includes(k)) a[k] = true; else a[k] = words[++i]; } else a._.push(w); } return a; };
@@ -36,6 +36,109 @@ test('checks arguments before opening a unit', () => {
   assert.match(prepareAgentCommand(cmd('guide')).run(), /Rules/);
   assert.equal(prepareAgentCommand(cmd('knob', 'list', 'home', '1', '--track', '1')), null);
   assert.ok(prepareAgentCommand(cmd('names', 'lfo')).offline);
+});
+
+// The sound bank and the synth engines are two lists: a bank name loads, an engine name is refused with the way to set it.
+const bankUnit = (engine = 'SNARE', calls = []) => Object.assign(Object.create(Unit.prototype), {
+  sounds: { synth: [{ i: 0, name: 'CHURCH BLL', group: 'BELLS' }, { i: 1, name: 'SINE WGHT', group: 'SINE' }], kits: [{ i: 0, name: '808' }] },
+  jcp: { can: () => false, title: async () => ({ title: engine }), soundLoad: async (t, i) => calls.push(['load', t, i]) } });
+test('the sound bank and the engine list are told apart', async () => {
+  const calls = [], u = bankUnit('SNARE', calls);
+  assert.match(await prepareAgentCommand(cmd('sounds')).run(u), /^SOUND BANK, for sound load NAME --track 1\.\.3 \(2 sounds\):\nBELLS: 1 CHURCH BLL\nSINE: 2 SINE WGHT\nKITS, for sound load NAME --track 4 \(1\): 1 808\n.*Not in this list: each track's ENGINE.*No sound of the bank plays KICK, SNARE, HI HAT/s);
+  await assert.rejects(u.loadSound(1, 'SNARE'), /"SNARE" is a synth engine, not a sound-bank name: set it with jamesos engine set SNARE --track N/);
+  await assert.rejects(u.loadSound(3, 'pl fm bank 1'), /is a synth engine.*jamesos engine set "FM BANK 1" --track N/);
+  await assert.rejects(u.loadSound(1, 'BANANA'), /"BANANA" is not a sound-bank name: sound load takes a name or number from jamesos sounds.*jamesos engine list/);
+  await assert.rejects(u.loadSound(4, 'CHURCH BLL'), /is not a kit name/);
+  await assert.rejects(u.loadSound(4, 'clap'), /is not a kit name.*CLAP is the sound of one drum lane: jamesos drums set CLAP/);
+  assert.deepEqual(calls, []);                                             // nothing is sent for a refused name
+  assert.deepEqual(await u.loadSound(1, 'church'), { i: 0, name: 'CHURCH BLL', group: 'BELLS', engine: 'SNARE' });   // a load reports the engine before it
+  assert.deepEqual(calls.at(-1), ['load', 0, 0]);
+  assert.match(await prepareAgentCommand(cmd('sound', 'load', 'CHURCH BLL', '--track', '1')).run(bankUnit('SNARE')), /track 1: CHURCH BLL \(BELLS\); the track played the engine SNARE before \(undo puts it back\)$/);
+});
+test('engine and drum names, and arguments checked before a unit opens', () => {
+  assert.equal(engineProgram('PL KICK'), 73); assert.equal(engineProgram('hi hat'), 75); assert.equal(engineProgram('Snare'), 74);
+  assert.equal(engineName(' pl  2 op fm '), '2 OP FM');
+  assert.throws(() => engineProgram('KICKS'), /is not a synth engine/);
+  assert.equal(ENGINE_LIST.synth.length, 24); assert.deepEqual(DRUM_VOICES[1], ['SNARE', 'CLAP', 'RIM']);
+  assert.throws(() => prepareAgentCommand(cmd('engine', 'set', 'SNARE', '--track', '4')), /usage: jamesos engine set/);
+  assert.throws(() => prepareAgentCommand(cmd('engine', 'set', '2', 'OP', 'FM', '--track', '1')), /in quotes/);
+  assert.throws(() => prepareAgentCommand(cmd('drums', 'set')), /usage: jamesos drums/);
+  assert.deepEqual(prepareAgentCommand(cmd('drums', 'set', 'CLAP')).change, { kind: 'drums' });
+  assert.deepEqual(prepareAgentCommand(cmd('engine', 'set', 'SNARE', '--track', '2')).change, { kind: 'engine', track: 2 });
+});
+
+// The firmware as WebAssembly, twice: a build with the engine and drum sound commands (capability 0x2000000), and
+// one of JamesOS 1.0, where an engine is a MIDI program change and a drum lane's sound can only be read.
+const WASM_ENGINES = process.env.JAMESOS_WASM_ENGINES ?? '';
+const WASM_10 = process.env.JAMESOS_WASM_10 ?? '';
+const session = async wasm => { const u = await openUnit(`emu:${wasm}`, 'test'); return { u, run: (...w) => prepareAgentCommand(cmd(...w)).run(u), change: async (...w) => { const c = prepareAgentCommand(cmd(...w)), before = await u.before(c.change); return [await c.run(u), before]; } }; };
+test('engines and drum lane sounds against firmware that has the commands', { skip: !existsSync(WASM_ENGINES) && 'no WebAssembly build with capability 0x2000000' }, async () => {
+  const { u, run, change } = await session(WASM_ENGINES);
+  try {
+    assert.ok(u.jcp.can(0x2000000));
+    // the unit's own list is the library's table: names as the screen writes them, in program order
+    assert.deepEqual(await u.engines(1), ENGINE_LIST.synth.map((e, place) => ({ place, name: engineName(e), program: ENGINE_LIST.first_program + place })));
+    assert.deepEqual((await u.engines(4)).map(e => e.name), ENGINE_LIST.drum.map(engineName));
+    assert.deepEqual((await u.drumLanes()).map(l => l.choices), DRUM_VOICES);
+    await run('sound', 'load', 'SINE WGHT', '--track', '2');
+    const was = await u.engine(2), settings = await u.get(['filter.cutoff', 'amp.decay', 'sound.timbre', 'send.reverb', 'lfo1.rate'], 2);
+    const [text, before] = await change('engine', 'set', 'snare', '--track', '2');
+    assert.equal(text, 'track 2: engine SNARE'); assert.equal(await u.engine(2), 'SNARE');
+    assert.equal(u.transportName, 'emulator');
+    assert.deepEqual(await u.get(['filter.cutoff', 'amp.decay', 'sound.timbre', 'send.reverb', 'lfo1.rate'], 2), settings);   // only the engine changed
+    assert.match(await run('summary'), /\nT2 SNARE · /);
+    assert.match(await run('engine', 'list'), /^SYNTH ENGINES \(tracks 1 to 3\): <- the track that plays it now\. Set one: jamesos engine set NAME --track N\n.*\n  SNARE {9}<- track 2\n  HI HAT\nDRUM SOUNDS \(track 4\): each lane plays one of three, \* now\. Set one: jamesos drums set NAME\n  lane 1  \*KICK1  KICK2  KICK3\n  lane 2  \*SNARE  CLAP  RIM\n  lane 3  \*OHAT  CHAT  PHAT\n  lane 4  \*CYMB  PERC  TOM$/s);
+    assert.match(await run('engine', 'list', '--track', '2'), /^SYNTH ENGINES \(track 2\).*\n  HI HAT$/s);
+    assert.match(await run('engine', 'list', '--track', '4'), /^DRUM SOUNDS \(track 4\).*\n  lane 4  \*CYMB  PERC  TOM$/s);
+    assert.deepEqual(before, { kind: 'engine', track: 2, engine: was });
+    assert.equal(await u.revert(before), `track 2 back on ${was}`); assert.equal(await u.engine(2), was);
+    assert.equal(await run('engine', 'set', 'PL 2 OP FM', '--track', '3'), 'track 3: engine 2 OP FM');
+    await assert.rejects(run('engine', 'set', 'NOPE', '--track', '1'), /"NOPE" is not a synth engine: jamesos engine list shows the 24/);
+    // a sound load over SNARE, which no bank sound plays: undo puts the engine and the settings back
+    await run('engine', 'set', 'SNARE', '--track', '1'); await run('set', 'filter.cutoff=33', '--track', '1');
+    const [, load] = await change('sound', 'load', 'SINE WGHT', '--track', '1');
+    assert.notEqual(await u.engine(1), 'SNARE');
+    assert.match(await u.revert(load), /^track 1 back on SNARE with its \d+ sound settings/);
+    assert.equal(await u.engine(1), 'SNARE'); assert.match((await u.get(['filter.cutoff'], 1))['filter.cutoff'], /\(33,/);
+    // drum lanes
+    assert.equal(await run('drums'), 'DRUM SOUNDS (track 4): each lane plays one of three, * now. Set one: jamesos drums set NAME\n  lane 1  *KICK1  KICK2  KICK3\n  lane 2  *SNARE  CLAP  RIM\n  lane 3  *OHAT  CHAT  PHAT\n  lane 4  *CYMB  PERC  TOM');
+    const [set, drums] = await change('drums', 'set', 'clap', 'TOM');
+    assert.match(set, /lane 1  \*KICK1  KICK2  KICK3\n  lane 2  SNARE  \*CLAP  RIM\n  lane 3  \*OHAT  CHAT  PHAT\n  lane 4  CYMB  PERC  \*TOM$/);
+    assert.match(await run('summary'), /drum lanes: 1 KICK1 · 2 CLAP · 3 OHAT · 4 TOM/);
+    assert.equal((await u.jcp.knobGet(3, 0, 8, 3, 1)).label, 'CLAP');          // the kit level screen names the lane the same
+    await assert.rejects(run('drums', 'set', 'COWBELL'), /"COWBELL" is not a drum sound: lane 1 takes KICK1, KICK2, KICK3; lane 2 takes SNARE, CLAP, RIM/);
+    await assert.rejects(run('drums', 'set', 'CLAP', 'RIM'), /lane 2 plays one sound: CLAP and RIM are both its choices/);
+    const snap = await u.snapshot(); assert.deepEqual(snap.drums, ['KICK1', 'CLAP', 'OHAT', 'TOM']);
+    assert.equal(await u.revert(drums), 'drum lanes back on KICK1, SNARE, OHAT, CYMB');
+    assert.deepEqual((await u.drumLanes()).map(l => l.name), ['KICK1', 'SNARE', 'OHAT', 'CYMB']);
+    await run('engine', 'set', 'MODAL', '--track', '1');
+    assert.ok((await u.restore(snap)).some(line => line === 'drum lanes back on KICK1, CLAP, OHAT, TOM'));   // a snapshot holds engines and lane sounds
+    assert.equal(await u.engine(1), 'SNARE'); assert.deepEqual((await u.drumLanes()).map(l => l.name), ['KICK1', 'CLAP', 'OHAT', 'TOM']);
+  } finally { u.close(); }
+});
+test('engines and drum lane sounds against JamesOS 1.0: program change, and lanes read only', { skip: !existsSync(WASM_10) && 'no WebAssembly build of JamesOS 1.0' }, async () => {
+  const { u, run, change } = await session(WASM_10);
+  try {
+    assert.equal(u.jcp.can(0x2000000), false);
+    await run('sound', 'load', 'SINE WGHT', '--track', '1');
+    const was = await u.engine(1);
+    await run('set', 'global.midi.channel.track1=OFF');
+    await assert.rejects(run('engine', 'set', 'SNARE', '--track', '1'), /takes an engine only as a MIDI program change, and track 1 listens on no MIDI channel \(global\.midi\.channel\.track1 is OFF\)/);
+    await run('set', 'global.midi.channel.track1=5');
+    const [text, before] = await change('engine', 'set', 'SNARE', '--track', '1');
+    assert.equal(text, 'track 1: engine SNARE'); assert.match(await run('summary'), /\nT1 SNARE · /);
+    assert.equal(await u.revert(before), `track 1 back on ${was}`); assert.equal(await u.engine(1), was);
+    // a load over an engine no bank sound plays is undone by program change; over one the bank has, by that sound
+    await run('engine', 'set', 'KICK', '--track', '1');
+    const [, load] = await change('sound', 'load', 'SINE WGHT', '--track', '1');
+    await u.revert(load); assert.equal(await u.engine(1), 'KICK');
+    await run('engine', 'set', 'MODAL', '--track', '1');
+    await run('set', 'global.midi.channel.track1=OFF');                      // no program change can go out now
+    const [, load2] = await change('sound', 'load', 'SINE WGHT', '--track', '1');
+    assert.equal(load2.engine, 'MODAL'); await u.revert(load2); assert.equal(await u.engine(1), 'MODAL');
+    assert.match(await run('drums'), /lane 1  \*KICK1  KICK2  KICK3\n  lane 2  \*SNARE  CLAP  RIM/);
+    await assert.rejects(run('drums', 'set', 'CLAP'), /has no command for a drum lane's sound: choose it by hand/);
+  } finally { u.close(); }
 });
 
 test('values as the screen shows them', () => {
@@ -88,6 +191,8 @@ test('a session of commands against the firmware', { skip: !existsSync(WASM) && 
     assert.match(await run('set', 'filter.cutoff=40', 'lfo1.target=FILTER FREQUENCY', '--track', '2'), /filter\.cutoff = LP 1\.5K \(40, low-pass 35%\)\nlfo1\.target = FILTER FREQUENCY \(7\)/);
     assert.match(await run('get', 'filter.cutoff', '--track', '2'), /LP 1\.5K \(40, low-pass 35%\)/);
     assert.match(await run('sound', 'load', 'SINE WGHT', '--track', '1'), /track 1: SINE WGHT/);
+    await assert.rejects(run('sound', 'load', 'SNARE', '--track', '1'), /"SNARE" is a synth engine.*not a sound-bank name/);   // an engine, on the real firmware's bank
+    assert.match(await run('summary'), /drum lanes: 1 KICK1 · 2 SNARE · 3 OHAT · 4 CYMB/);
     assert.match(await run('lane', 'write', '--track', '1', '1:A2/110/2 9:E3+3+7~50%'), /2 steps written/);
     assert.match(await run('lane', 'write', '--track', '4', '--lane', '2', '5:x 13:x!'), /2 steps written/);
     assert.match(await run('lane', 'write', '--track', '4', '--lane', '2', '16:x/40~FILL', '--add'), /^1 step written$/);

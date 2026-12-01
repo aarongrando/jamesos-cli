@@ -18,7 +18,11 @@ export async function openEmulator(wasmPath) {
   return {
     name: 'emulator',
     send(bytes) {
-      if (bytes[0] !== 0xf0) return;                     // notes and other short MIDI: not emulated here
+      if (bytes[0] !== 0xf0) {                           // short MIDI (a note, a program change): taken at the next block
+        if (!x.emu_midi) return;
+        x.emu_midi(bytes[0], bytes[1] ?? 0, bytes[2] ?? 0); for (let i = 0; i < 4; ++i, ++ran) block();
+        return;
+      }
       // keep the emulated clock near real time, so tempo-related behaviour is plausible
       const due = Math.min(400, Math.floor((Date.now() - started) * RATE / 1000 / BLOCK) - ran);
       for (let i = 0; i < due; ++i, ++ran) block();

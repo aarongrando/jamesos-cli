@@ -10,6 +10,37 @@ import { Device } from './device.js';
 const TABLE = JSON.parse(readFileSync(new URL('./names.json', import.meta.url))), NAMES = TABLE.names;
 /** A sound of the bank (0-based) on each synthesis engine, by the HOME page's title. */
 export const ENGINE_SOUND = TABLE.engines;
+/** The engines a synth track takes, as the firmware's source names them ("PL SNARE"; the screen drops the "PL"),
+ *  and the MIDI program of the first. A unit with capability 0x2000000 gives its own list (Unit.engines); this
+ *  table serves firmware without it. This is NOT the sound bank: sound load takes bank sounds only. */
+export const ENGINE_LIST = TABLE.engine_list;
+/** The three sounds each drum lane can play, lane 1..4. Units with capability 0x2000000 name them themselves. */
+export const DRUM_VOICES = TABLE.drum_voices.lanes;
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** An engine name as the screen writes it: upper case, without the source's "PL " ("pl snare" -> "SNARE"). */
+export const engineName = text => String(text).toUpperCase().trim().replace(/\s+/g, ' ').replace(/^PL /, '');
+/** The MIDI program number that sets a synth track to an engine (52..75). Accepts "PL SNARE" or "SNARE". */
+export function engineProgram(engine) {
+  const i = ENGINE_LIST.synth.findIndex(e => engineName(e) === engineName(engine));
+  if (i < 0) throw new Error(`"${engine}" is not a synth engine: jamesos engine list shows the ${ENGINE_LIST.synth.length} that a synth track can play`);
+  return ENGINE_LIST.first_program + i;
+}
+/** The lane (1..4) and choice (0..2) of a drum sound by name ("CLAP" -> lane 2, choice 1), from a table of lanes. */
+function drumVoice(name, lanes = DRUM_VOICES) {
+  const want = String(name).toUpperCase().trim();
+  for (let l = 0; l < lanes.length; ++l) { const c = lanes[l].indexOf(want); if (c >= 0) return { lane: l + 1, choice: c, name: want }; }
+  throw new Error(`"${name}" is not a drum sound: ${lanes.map((v, l) => `lane ${l + 1} takes ${v.join(', ')}`).join('; ')}`);
+}
+
+/** Why `sound` is not a sound-bank name. Kits are the drum track's own list; an engine name gets its own answer. */
+function notInBank(sound, kit) {
+  const name = engineName(sound);
+  if (kit) return `"${sound}" is not a kit name: the 9 kits (jamesos sounds, KITS) load on track 4 only` +
+    (DRUM_VOICES.some(v => v.includes(name)) ? `. ${name} is the sound of one drum lane: jamesos drums set ${name}` : '');
+  if (ENGINE_LIST.synth.some(e => engineName(e) === name)) return `"${sound}" is a synth engine, not a sound-bank name: set it with jamesos engine set ${name.includes(' ') ? `"${name}"` : name} --track N. The sound bank (jamesos sounds) is a different list of 128 sounds`;
+  return `"${sound}" is not a sound-bank name: sound load takes a name or number from jamesos sounds (the 128 synth sounds). Synth engines (such as SNARE or 2 OP FM) are a different list: jamesos engine list`;
+}
 
 // A value as the screen writes it, split for comparing: "LP 1.5K" -> {prefix 'LP', kind 'hz', n 1500}.
 function reading(text) {
@@ -191,6 +222,7 @@ export class Unit {
     const listeners = []; transport.onMessage(m => listeners.forEach(f => f(m)));
     const shared = { send: b => transport.send(b), onMessage: f => listeners.push(f), onRaw() {}, close: () => transport.close?.() };
     this.jcp = new Jcp(shared); this.device = new Device(shared, { timeout: 300 }); this.sounds = null; this.transportName = transport.name;
+    this.sendMidi = b => transport.send(b);                                    // short MIDI (engine changes are program changes)
     this.closer = () => transport.close?.();
   }
   async start(name = 'jamesos') { this.hello = await this.jcp.hello(name); return this.hello; }
@@ -231,12 +263,79 @@ export class Unit {
     for (let i = 0; ; ++i) { const s = await this.jcp.soundName(3, i); kits.push({ i, name: s.name }); if (i + 1 >= s.count) break; }
     return this.sounds = { synth, kits };
   }
+  /** Load a sound of the bank (a name, a part of one, or its number). Returns the sound and the engine it replaced. */
   async loadSound(track, sound) {
-    const [t] = where(track), list = (await this.soundList())[t === 3 ? 'kits' : 'synth'];
+    const [t] = where(track), kit = t === 3, list = (await this.soundList())[kit ? 'kits' : 'synth'];
     const found = typeof sound === 'number' || /^\d+$/.test(String(sound)) ? list[Number(sound) - 1] : list.find(s => s.name.toUpperCase() === String(sound).toUpperCase()) ?? list.find(s => s.name.toUpperCase().includes(String(sound).toUpperCase()));
-    if (!found) throw new Error(`no ${t === 3 ? 'kit' : 'sound'} "${sound}"`);
+    if (!found) throw new Error(notInBank(sound, kit));
+    const engine = await this.engine(track);
     await this.jcp.soundLoad(t, found.i);
-    return found;
+    return { ...found, engine };
+  }
+
+  /** The engine a track (1..4) plays, as the HOME page writes it ("SNARE", "2 OP FM", "PLAITS KIT"). */
+  async engine(track) {
+    const [t] = where(track);
+    return this.jcp.can(CAP.ENGINES) ? (await this.jcp.engine(t)).name : (await this.jcp.title(t, PAGE.HOME, 0)).title;
+  }
+  /** The engines a track (1..4) takes: [{place, name, program}], name as the screen writes it. From the unit when it
+   *  has the capability (0x2000000), else from this library's table of JamesOS 1.0. */
+  async engines(track) {
+    const [t] = where(track);
+    if (this.engineLists?.[t]) return this.engineLists[t];
+    let list;
+    if (this.jcp.can(CAP.ENGINES)) {
+      const { count } = await this.jcp.engine(t); list = [];
+      for (let place = 0; place < count; ++place) { const e = await this.jcp.engine(t, place); list.push({ place, name: e.name, program: e.program }); }
+    } else list = t === 3 ? ENGINE_LIST.drum.map((e, place) => ({ place, name: engineName(e), program: ENGINE_LIST.first_program + ENGINE_LIST.synth.length + place }))
+      : ENGINE_LIST.synth.map((e, place) => ({ place, name: engineName(e), program: ENGINE_LIST.first_program + place }));
+    return (this.engineLists ??= {})[t] = list;
+  }
+  /** Set a synth track's engine by name ("SNARE" or "PL SNARE"). Only the engine changes: the track's settings
+   *  stay as they are. Returns the engine the unit shows afterwards. On firmware without the capability
+   *  (0x2000000) it is a MIDI program change on the track's MIDI channel, which must then not be OFF. */
+  async setEngine(track, engine) {
+    if (!(track >= 1 && track <= 3)) throw new Error('engines are for synth tracks 1..3: the drum kit has one engine (its kits are sound load --track 4, its lanes\' sounds jamesos drums)');
+    const list = await this.engines(track), wanted = list.find(e => e.name === engineName(engine));
+    if (!wanted) throw new Error(`"${engine}" is not a synth engine: jamesos engine list shows the ${list.length} that a synth track can play`);
+    if (this.jcp.can(CAP.ENGINES)) return (await this.jcp.engineSet(track - 1, wanted.place)).name;
+    const a = this.address(`global.midi.channel.track${track}`);
+    const [r] = await this.jcp.knobGetMany([[a.t, a.l, a.page, a.screen, a.knob]]);
+    if (!r.value) throw new Error(`this instrument's firmware (${this.hello?.identity ?? 'before the engine command'}) takes an engine only as a MIDI program change, and track ${track} listens on no MIDI channel (global.midi.channel.track${track} is ${r.value === 0 ? 'OFF' : 'unreadable'}): set it to 1..16 and try again, or choose the engine by hand`);
+    this.sendMidi(Uint8Array.of(0xC0 | (r.value - 1), wanted.program));
+    let now = '';
+    for (let tries = 0; tries < 20; ++tries) {                         // the unit takes the program change in its own time
+      await sleep(50); now = await this.engine(track);
+      if (now === wanted.name) return now;
+    }
+    throw new Error(`the unit still shows ${now} on track ${track} after program ${wanted.program} (${wanted.name}) on MIDI channel ${r.value}`);
+  }
+
+  /** The sound each drum lane plays: [{lane 1..4, name, choice 0..2, choices: [three names]}]. Units without the
+   *  capability (0x2000000) are read by the label the kit level screen gives each lane; name is null if that fails. */
+  async drumLanes() {
+    const out = [];
+    for (let l = 0; l < 4; ++l) {
+      if (this.jcp.can(CAP.ENGINES)) {
+        const now = await this.jcp.drumVoice(l), choices = [];
+        for (let c = 0; c < now.count; ++c) choices.push(c === now.choice ? now.name : (await this.jcp.drumVoice(l, c)).name);
+        out.push({ lane: l + 1, name: now.name, choice: now.choice, choices });
+      } else {
+        const name = (await this.jcp.knobGet(3, 0, PAGE.PATCH, 3, l).catch(() => null))?.label || null, choice = DRUM_VOICES[l].indexOf(name);
+        out.push({ lane: l + 1, name: choice < 0 ? null : name, choice: choice < 0 ? null : choice, choices: DRUM_VOICES[l] });
+      }
+    }
+    return out;
+  }
+  /** Give drum lanes other sounds, by name: each name belongs to one lane ("CLAP" is lane 2's). Needs the
+   *  capability (0x2000000). Returns drumLanes() afterwards. */
+  async setDrumVoices(names) {
+    if (!this.jcp.can(CAP.ENGINES)) throw new Error(`this instrument's firmware (${this.hello?.identity ?? 'unknown'}) has no command for a drum lane's sound: choose it by hand, with the lane open (FM-1: the PRESETS encoder on the SEQ page; SMK-37 Pro: K7 on the RETRIG page)`);
+    const lanes = (await this.drumLanes()).map(l => l.choices), picks = names.map(n => drumVoice(n, lanes));
+    const twice = picks.find((p, i) => picks.findIndex(q => q.lane === p.lane) !== i);
+    if (twice) throw new Error(`lane ${twice.lane} plays one sound: ${picks.filter(p => p.lane === twice.lane).map(p => p.name).join(' and ')} are both its choices`);
+    for (const p of picks) await this.jcp.drumVoiceSet(p.lane - 1, p.choice);
+    return this.drumLanes();
   }
 
   /** The steps that are on, for the lanes chosen (SPARSE_LANES indexes): of the playing pattern, or of `pattern`
@@ -369,22 +468,30 @@ export class Unit {
   async before(change) {
     const pattern = (await this.jcp.patternInfo().catch(() => ({ active: 0 }))).active;
     if (change.kind === 'settings') return { kind: 'settings', items: await this.#values(change.names.map(nm => { const a = this.address(nm, change.track ?? 1, change.lane); return [a.t, a.l, a.page, a.screen, a.knob]; })) };
-    if (change.kind === 'sound') { const [t] = where(change.track); return { kind: 'sound', load: true, track: change.track, engine: (await this.jcp.title(t, PAGE.HOME, 0)).title, items: await this.#values(this.soundAddresses(change.track)) }; }
+    if (change.kind === 'sound') { const [t] = where(change.track); return { kind: 'sound', load: true, track: change.track, engine: await this.engine(change.track), items: await this.#values(this.soundAddresses(change.track)) }; }
     if (change.kind === 'lane') { const [t, l] = where(change.track, change.lane), k = t < 3 ? t : 3 + l; return { kind: 'lane', pattern: change.pattern ? change.pattern - 1 : pattern, k, steps: await this.#lane(k, change.pattern) }; }
     if (change.kind === 'song') { const { song, blocks } = await this.songRead(); return { kind: 'song', song, blocks }; }
     if (change.kind === 'block') { const { song, blocks } = await this.songRead(); return change.list ? { kind: 'song', song, blocks } : { kind: 'block', block: change.block, settings: blocks[change.block - 1] ?? {} }; }
+    if (change.kind === 'engine') return { kind: 'engine', track: change.track, engine: await this.engine(change.track) };      // an engine change touches no setting
+    if (change.kind === 'drums') return { kind: 'drums', lanes: (await this.drumLanes()).map(l => l.name) };
     if (change.kind === 'mix') return { kind: 'mix', mix: await this.jcp.mix() };
-    if (change.kind === 'snapshot') return change.track ? { kind: 'sound', track: change.track, engine: (await this.jcp.title(change.track - 1, PAGE.HOME, 0)).title, items: await this.#values(this.trackAddresses(change.track)) } : { kind: 'snapshot', snapshot: await this.snapshot() };
+    if (change.kind === 'snapshot') return change.track ? { kind: 'sound', track: change.track, engine: await this.engine(change.track), items: await this.#values(this.trackAddresses(change.track)) } : { kind: 'snapshot', snapshot: await this.snapshot() };
     throw new Error(`nothing to remember for ${change.kind}`);
   }
   /** Put back what before() kept. Returns a line saying what was restored. */
   async revert(entry) {
     if (entry.kind === 'settings') { await this.jcp.knobSetMany(entry.items, { text: false }); return `${entry.items.length} setting${entry.items.length === 1 ? '' : 's'} put back`; }
     if (entry.kind === 'sound') {
-      const [t] = where(entry.track), now = (await this.jcp.title(t, PAGE.HOME, 0)).title;
-      if (now !== entry.engine && t < 3) { const i = ENGINE_SOUND[entry.engine]; if (i === undefined) throw new Error(`no sound of the bank uses ${entry.engine}`); await this.jcp.soundLoad(t, i); }
+      const [t] = where(entry.track);
+      if (t < 3) await this.#engineBack(entry.track, entry.engine, { bank: true });
       await this.jcp.knobSetMany(entry.items, { text: false });
       return `track ${entry.track} back on ${entry.engine} with its ${entry.items.length} ${entry.load ? 'sound ' : ''}settings` + (t === 3 && entry.load ? ' (the kit itself is not reloaded: load it again by name if it changed)' : '');
+    }
+    if (entry.kind === 'engine') { await this.#engineBack(entry.track, entry.engine, { bank: false }); return `track ${entry.track} back on ${entry.engine}`; }
+    if (entry.kind === 'drums') {
+      const names = entry.lanes.filter(Boolean);
+      if (names.length) await this.setDrumVoices(names);
+      return `drum lanes back on ${names.join(', ')}`;
     }
     if (entry.kind === 'lane') {
       const [t, l] = SPARSE_LANES[entry.k];                          // the steps go back to their own pattern, playing or not
@@ -401,15 +508,23 @@ export class Unit {
     if (entry.kind === 'snapshot') return (await this.restore(entry.snapshot)).join('; ');
     throw new Error(`cannot put back ${entry.kind}`);
   }
+  /** Put a synth track back on an engine, if it plays another. The unit's own command when it has one. Without it:
+   *  a bank sound that plays the engine (`bank`: the settings it brings are about to be overwritten anyway), else
+   *  a MIDI program change. */
+  async #engineBack(track, engine, { bank }) {
+    if (await this.engine(track) === engine) return;
+    const i = bank && !this.jcp.can(CAP.ENGINES) ? ENGINE_SOUND[engine] : undefined;
+    if (i !== undefined) await this.jcp.soundLoad(track - 1, i); else await this.setEngine(track, engine);
+  }
   /** A snapshot of everything these commands can change: every named setting, the playing pattern's steps, the
    *  song and the mutes. Not the other patterns' steps (only the playing pattern is reachable). */
   async snapshot() {
     const pattern = (await this.jcp.patternInfo().catch(() => ({ active: 0 }))).active, tracks = [];
-    for (let track = 1; track <= 4; ++track) tracks.push({ track, engine: (await this.jcp.title(track - 1, PAGE.HOME, 0)).title, items: await this.#values(this.trackAddresses(track)) });
+    for (let track = 1; track <= 4; ++track) tracks.push({ track, engine: await this.engine(track), items: await this.#values(this.trackAddresses(track)) });
     const lanes = []; for (let k = 0; k < 7; ++k) lanes.push(await this.#lane(k));
     const { song, blocks } = await this.songRead();
     return { format: 'jamesos-snapshot', version: 1, unit: this.hello.identity, taken: new Date().toISOString(), pattern, tracks,
-      global: await this.#values(this.globalAddresses()), lanes, song, blocks, mix: await this.jcp.mix() };
+      global: await this.#values(this.globalAddresses()), lanes, song, blocks, mix: await this.jcp.mix(), drums: (await this.drumLanes()).map(l => l.name) };
   }
   async restore(snap, { track } = {}) {
     if (snap?.format !== 'jamesos-snapshot') throw new Error('not a jamesos snapshot file');
@@ -417,6 +532,12 @@ export class Unit {
     const done = [];
     await this.jcp.knobSetMany(snap.global, { text: false });
     for (const t of snap.tracks) done.push(await this.revert({ kind: 'sound', ...t }));
+    if (snap.drums?.some(Boolean)) {                                 // the drum lanes' sounds, where the firmware can set them
+      const now = (await this.drumLanes()).map(l => l.name);
+      if (snap.drums.every((n, k) => !n || n === now[k])) { /* as they were */ }
+      else if (this.jcp.can(CAP.ENGINES)) done.push(await this.revert({ kind: 'drums', lanes: snap.drums }));
+      else done.push(`drum lanes NOT restored (this firmware cannot set them): they were ${snap.drums.map((n, k) => `${k + 1} ${n ?? '?'}`).join(', ')}`);
+    }
     const active = (await this.jcp.patternInfo().catch(() => ({ active: 0 }))).active;
     if (active === snap.pattern) for (let k = 0; k < 7; ++k) await this.jcp.stepsWrite(...SPARSE_LANES[k], 0, snap.lanes[k]);
     else done.push(`steps NOT restored: they belong to pattern ${snap.pattern + 1}; select it and restore again`);
@@ -441,7 +562,7 @@ export class Unit {
     for (const n of glob) { try { const a = this.address(n, 1); addrs.push([a.t, a.l, a.page, a.screen, a.knob]); keys.push([0, n]); } catch { } }
     const levels = [0, 1, 2, 3].map(k => [0, 0, PAGE.MIX, 0, k]), pans = [0, 1, 2, 3].map(k => [0, 0, PAGE.MIX, 3, k]);
     const r = await this.jcp.knobGetMany([...addrs, ...levels, ...pans]);
-    const titles = []; for (let t = 0; t < 4; ++t) titles.push((await this.jcp.title(t, PAGE.HOME, 0)).title);
+    const titles = []; for (let track = 1; track <= 4; ++track) titles.push(await this.engine(track));
     const val = {}; keys.forEach(([track, n], i) => { if (r[i].value !== null) (val[track] ??= {})[n] = r[i].text; });
     const lv = r.slice(addrs.length, addrs.length + 4).map(x => x.text), pn = r.slice(addrs.length + 4).map(x => x.text);
     const g = val[0] ?? {}, short = (o, ks) => ks.filter(k => o[k] !== undefined).map(k => `${k.split('.').slice(1).join('.') || k}=${o[k]}`).join(' ');
@@ -459,6 +580,7 @@ export class Unit {
       parts.push(`seq ${v['seq.length']} at ${v['seq.division']}`);
       lines.push(parts.join(' · '));
     }
+    lines.push(`drum lanes: ${(await this.drumLanes()).map(l => `${l.lane} ${l.name ?? '?'}`).join(' · ')}`);
     if (pattern === undefined || pattern - 1 === pi.active) lines.push(`steps of pattern ${pi.active + 1}:`, ...(await this.stepsAll()).map(s => '  ' + s));
     else if (!(pi.used >> (pattern - 1) & 1)) lines.push(`pattern ${pattern} has never been used: no steps`);
     else {

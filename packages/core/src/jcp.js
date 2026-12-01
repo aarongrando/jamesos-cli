@@ -11,7 +11,7 @@ export const RESULT = ['ok', 'unknown command', 'bad length', 'bad argument', 'n
 export const STEPS = 64, TRACKS = 4, DRUM_TRACK = 3, LANES = 4, PATTERNS = 11, STEP_BYTES = 10;
 /** Capability bits of HELLO. */
 export const CAP = { SESSION_READ: 0x100, PLAYHEAD: 0x2000, SOUNDS: 0x4000, MIXER: 0x8000, NOTICES: 0x10000, MODES: 0x20000, START_AT_BLOCK: 0x40000,
-  BLOCK_SETTINGS: 0x80000, PROJECT_SLOTS: 0x100000, KNOB_BATCH: 0x200000, SPARSE_STEPS: 0x400000, PING_COUNTERS: 0x800000, ANY_PATTERN: 0x1000000 };
+  BLOCK_SETTINGS: 0x80000, PROJECT_SLOTS: 0x100000, KNOB_BATCH: 0x200000, SPARSE_STEPS: 0x400000, PING_COUNTERS: 0x800000, ANY_PATTERN: 0x1000000, ENGINES: 0x2000000 };
 /** The lanes of STEPS_SPARSE, in its order: [track, lane]. */
 export const SPARSE_LANES = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3]];
 
@@ -112,6 +112,8 @@ export function encodeSong(song) {
   return record;
 }
 
+const decodeEngine = r => ({ place: r[1], count: r[2], program: r[3], now: r[4], name: cstring(r, 5)[0] });
+const decodeVoice = r => ({ choice: r[1], count: r[2], now: r[3], name: cstring(r, 4)[0] });
 export class Jcp {
   /** The unit answers in about 1.5 ms, so a reply missing after 40 ms is lost: ask again (every request may be
    *  repeated safely). Project slots and other slow work set their own longer wait. */
@@ -208,6 +210,17 @@ export class Jcp {
     return { count: r[1], name, group };
   }
   async soundLoad(track, index) { await this.ok(0x74, [track, index]); }
+  /** A track's engine (capability 0x2000000). Without `place`, the engine the track plays now; with it, the engine
+   *  at that place of the list of engines the track takes. `now` is the place of the track's engine, `program`
+   *  the MIDI program number that selects the engine, `name` as the HOME page writes it. */
+  async engine(track, place) { return decodeEngine(await this.ok(0x45, place === undefined ? [track] : [track, place])); }
+  /** Set a track's engine by its place in the track's list. Only the engine changes; every setting stays. */
+  async engineSet(track, place) { return decodeEngine(await this.ok(0x46, [track, place])); }
+  /** The sound a drum lane (0..3) plays (capability 0x2000000). Without `choice`, the one it plays now; with it
+   *  (0..2), the name of that choice. `now` is the lane's choice. */
+  async drumVoice(lane, choice) { return decodeVoice(await this.ok(0x47, choice === undefined ? [lane] : [lane, choice])); }
+  /** Set a drum lane's sound to one of its choices (0..2). */
+  async drumVoiceSet(lane, choice) { return decodeVoice(await this.ok(0x48, [lane, choice])); }
   /** Start or stop. With `block` (0-based, capability 0x40000) the song starts at that block; the unit
    *  selects the block's pattern first, so `playing` turns true a moment later. */
   async transport(start, block) { await this.ok(0x40, start && block !== undefined ? [1, block] : [start ? 1 : 0]); }

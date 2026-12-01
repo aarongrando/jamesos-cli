@@ -24,6 +24,17 @@
   "FILTER NOISE": 122,
   "TERRAIN": 124
  },
+ "engine_list": {
+  "from": "firmware/src/instrument_presets.c br_names[52..76] (BR_FIRST_PLAITS..BR_PRESET_COUNT) and instrument.h br_preset_allowed_on_part: the only presets a synth track (1..3) or the drum track accepts in this firmware",
+  "synth": ["PL ANALOG VCF", "PL PHASE DIST", "PL FM BANK 1", "PL FM BANK 2", "PL FM BANK 3", "PL TERRAIN", "PL STRING MACH", "PL CHIP CHORD", "PL DUAL WAVE", "PL WAVEFOLDER", "PL 2 OP FM", "PL FORMANT", "PL HARMONIC", "PL WAVETABLE", "PL CHORDS", "PL SPEECH", "PL GRAIN CLOUD", "PL FILTER NOISE", "PL PARTICLES", "PL STRING", "PL MODAL", "PL KICK", "PL SNARE", "PL HI HAT"],
+  "first_program": 52,
+  "drum": ["PL PLAITS KIT"],
+  "note": "The HOME screen shows an engine without its PL prefix (PL SNARE reads SNARE); PL PLAITS KIT reads PLAITS KIT."
+ },
+ "drum_voices": {
+  "from": "firmware/src/instrument_ui.c br_drum_voice_name and instrument.h br_drum_voice_id: the three sounds each drum lane can play, lane 1..4, choice 0..2",
+  "lanes": [["KICK1", "KICK2", "KICK3"], ["SNARE", "CLAP", "RIM"], ["OHAT", "CHAT", "PHAT"], ["CYMB", "PERC", "TOM"]]
+ },
  "names": {
   "sound.timbre": {
    "scope": "track",
