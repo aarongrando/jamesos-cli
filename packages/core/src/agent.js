@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Musical-level control of a JamesOS instrument, used by the jamesos CLI (agents call it directly) and the optional
 // MCP server: one connection to a unit (or the emulator), stable setting names over the
-// panel positions of JCP version 1, a compact text notation for steps, and a whole-project summary in few requests.
-// Tracks are numbered as on the panel: 1..3 synth tracks, 4 the drum kit with lanes 1..4.
+// menu positions of JCP version 1, a compact text notation for steps, and a whole-project summary in few requests.
+// Tracks are numbered as on the instrument: 1..3 synth tracks, 4 the drum kit with lanes 1..4.
 import { readFileSync } from 'node:fs';
 import { Jcp, PAGE, RESULT, SPARSE_LANES, CAP } from './jcp.js';
 import { Device } from './device.js';
@@ -179,7 +179,7 @@ export function songText(song, blocks = []) {
   }).join(' ');
 }
 
-/** Track 1..4 and lane 1..4 (panel numbering) to the protocol's 0-based track and lane. */
+/** Track 1..4 and lane 1..4 (the instrument's numbering) to the protocol's 0-based track and lane. */
 export function where(track, lane) {
   if (!(track >= 1 && track <= 4)) throw new Error('track is 1..4 (4 = drum kit)');
   if (track === 4 && lane !== undefined && !(lane >= 1 && lane <= 4)) throw new Error('lane is 1..4 on the drum kit');
@@ -196,7 +196,7 @@ export class Unit {
   async start(name = 'jamesos') { this.hello = await this.jcp.hello(name); return this.hello; }
   close() { this.closer?.(); }
 
-  /** A stable name for track (1..4) to its panel address; throws with the closest names when unknown. */
+  /** A stable name for track (1..4) to its menu address; throws with the closest names when unknown. */
   address(name, track = 1, lane) {
     const n = NAMES[name]; if (!n) { const near = Object.keys(NAMES).filter(k => k.includes(name.split('.').pop())).slice(0, 8); throw new Error(`unknown setting "${name}"${near.length ? `; close: ${near.join(', ')}` : ''}`); }
     const global = n.scope === 'global', kit = track === 4 || n.scope === 'kit_track' || n.scope === 'lane';
@@ -301,7 +301,7 @@ export class Unit {
     if (['mute', 'fill', 'songA', 'songB'].some(k => next[k] !== now[k])) await this.jcp.blockWrite(n - 1, next);
     return this.blockRead(n);
   }
-  /** Panel mutes and solos by name (T1..T3, D1..D4, DRUMS, SYNTHS, ALL); null leaves that side as it is. */
+  /** The instrument's mutes and solos by name (T1..T3, D1..D4, DRUMS, SYNTHS, ALL); null leaves that side as it is. */
   async mix({ mute = null, solo = null } = {}) {
     const now = await this.jcp.mix(), bits = l => l.reduce((m, x) => m | (MUTES[String(x).toUpperCase()] ?? (() => { throw new Error(`not a track or lane: ${x} (T1..T3, D1..D4, DRUMS, SYNTHS, ALL)`); })()), 0);
     const mu = mute ? bits(mute) : now.mute | now.kitMute << 3, so = solo ? bits(solo) : now.solo | now.kitSolo << 3;
@@ -317,7 +317,7 @@ export class Unit {
 
   // ---- going back: what a change is about to replace, and putting it back ----
   /** Every named setting that belongs to a track (1..4), as knob items [t, lane, page, screen, knob]. The step knobs
-   *  (SEQ screen 0, the kit's RETRIGGER page) are left out: they edit the step under the panel's cursor. */
+   *  (SEQ screen 0, the kit's RETRIGGER page) are left out: they edit the step under the instrument's cursor. */
   trackAddresses(track) {
     const out = [];
     for (const [name, n] of Object.entries(NAMES)) {

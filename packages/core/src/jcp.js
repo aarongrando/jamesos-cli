@@ -3,7 +3,7 @@
 // One file with no imports, so the browser Editor and Node use the same code. A transport is any object with
 // send(Uint8Array), onMessage(callback) and close(); see transports/.
 //
-// This speaks JCP version 1 as the firmware answers it (spec/PROTOCOL.md): settings by panel position
+// This speaks JCP version 1 as the firmware answers it (spec/PROTOCOL.md): settings by menu position
 // (commands 0x70-0x72), 10-byte step records, the arrangement as its 80-byte record, block settings, project slots.
 
 export const RESULT = ['ok', 'unknown command', 'bad length', 'bad argument', 'no session', 'not controller',
@@ -15,7 +15,7 @@ export const CAP = { SESSION_READ: 0x100, PLAYHEAD: 0x2000, SOUNDS: 0x4000, MIXE
 /** The lanes of STEPS_SPARSE, in its order: [track, lane]. */
 export const SPARSE_LANES = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3]];
 
-/** Pages of the panel, by the firmware's numbers. */
+/** Pages of the screen, by the firmware's numbers. */
 export const PAGE = { HOME: 0, ENV: 1, FX: 2, MIX: 3, SEQ: 4, ARP: 5, BROWSER: 6, LFO: 7, PATCH: 8, PUNCH: 9 };
 
 function pack7(bytes) {
@@ -66,7 +66,7 @@ export function decodeState(r) {
  * A notice: something the unit says without being asked (capability 0x10000, asked for in hello).
  * @returns {{type: 'state'|'knob'|'steps'|'mix'|'modes'|'song'|'patterns'|'other'|'unknown'}} with the fields of its kind
  */
-/** The modes a button combination sets on the panel: `poly` has a bit for each synth track with polyphony on, `polyTracks` a bit for each track that has the switch, `chord` is Chord mode (null where the product has none). */
+/** The modes a button combination sets on the instrument: `poly` has a bit for each synth track with polyphony on, `polyTracks` a bit for each track that has the switch, `chord` is Chord mode (null where the product has none). */
 export function decodeModes(r) { return { poly: r[1], polyTracks: r[2], chord: r[3] === 2 ? null : r[3] === 1 }; }
 export function decodeNotice(cmd, r) {
   if (cmd === 0x41) return { type: 'state', state: decodeState(r) };

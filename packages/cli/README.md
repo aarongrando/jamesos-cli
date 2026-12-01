@@ -92,7 +92,7 @@ For a person deciding whether to let an AI assistant use this tool. Each line be
   can send through it. They guard against mistakes. An assistant that can run commands in your shell can run
   anything you can, including unsetting a variable; give it the same trust you would give a person at your
   keyboard.
-- **The panel comes first.** A change from the computer is refused (BUSY) while a hand holds or edits a step or the
+- **Your hands come first.** A change from the computer is refused (BUSY) while a hand holds or edits a step or the
   instrument's SAVE menu is open, and a remote change does not move the page, screen, track or cursor the player
   left (only `panel` does, on purpose).
 - **Two instruments of the same model on the same build cannot be told apart.** The identity a unit reports is

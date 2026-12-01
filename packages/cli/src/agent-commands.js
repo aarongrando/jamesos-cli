@@ -40,7 +40,7 @@ Playing and editing (plain text out; add --json for JSON):
                                         change only those things on block N (or give the whole block: 2x8/DRUMS/fill1);
                                         mutes, fill, A and B can change while the song plays, pattern and bars cannot
   jamesos play [--block N] | jamesos stop
-  jamesos mute T1 D3 ... | none         panel mutes (T1..T3 tracks, D1..D4 drum lanes, DRUMS, SYNTHS, ALL)
+  jamesos mute T1 D3 ... | none         mutes, as on the instrument (T1..T3 tracks, D1..D4 drum lanes, DRUMS, SYNTHS, ALL)
   jamesos solo T2 ... | none
   jamesos undo [N] [--list]             put back what a changing command replaced (settings, a sound, a lane, the
                                         song, mutes): the last one, or number N of "undo --list", leaving the others

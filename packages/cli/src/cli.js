@@ -32,7 +32,7 @@ Inspecting and low-level control (JSON out):
   jamesos poly on|off --track N         set synth polyphony
   jamesos transport start|stop          control sequencer playback
   jamesos panel PAGE SCREEN --track N [--lane N]
-                                       show a panel on the instrument
+                                       show a page on the instrument
   jamesos serve [--port 8737] [--no-save]
                                        keep a unit (or --device emu:PATH) open for other
                                        jamesos commands (--device http://127.0.0.1:PORT); only this computer can connect

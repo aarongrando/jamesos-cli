@@ -24,10 +24,10 @@ is `packages/core/src/jcp.js` (class `Jcp`); its method names are given with eac
 
 ## 1. Principles as built
 
-1. **Through the panel's own code.** A setting is read and changed by putting the page, screen, track and lane
-   in place, reading or turning the knob with the panel's code, and putting the panel back. Limits, side effects
-   and refusals are the knob's. Steps use the panel's step functions.
-2. **The panel does not move.** A remote change leaves the page, screen, selected track, lane and cursor where
+1. **Through the code behind the controls.** A setting is read and changed by putting the page, screen, track and lane
+   in place, reading or turning the knob with the code its own knob uses, and putting the screen back. Limits, side effects
+   and refusals are the knob's. Steps use the same step functions as the pads.
+2. **The screen does not move.** A remote change leaves the page, screen, selected track, lane and cursor where
    the player left them; only PANEL (0x42) moves them, on purpose.
 3. **The player wins.** Changes are refused while a step is held or edited by hand, or the SAVE menu is open.
 4. **Never blocks the instrument.** The instrument answers only when its USB send queue has room. A reply that
@@ -173,7 +173,7 @@ Reply after the result byte:
 
 | Bit | Value | Meaning in version 1 |
 | --- | --- | --- |
-| 0 | 0x1 | Settings by panel position: KNOB_GET, KNOB_SET, TITLE |
+| 0 | 0x1 | Settings by menu position: KNOB_GET, KNOB_SET, TITLE |
 | 2 | 0x4 | Steps: STEPS_READ, STEPS_WRITE |
 | 3 | 0x8 | Patterns: PATTERN_SELECT, PATTERN_INFO |
 | 4 | 0x10 | Arrangement: SONG_READ, SONG_WRITE |
@@ -196,18 +196,18 @@ Reply after the result byte:
 JamesOS 1.0 answers 0x1FFF13D (bits 0, 2 to 5, 8 and 12 to 24). A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
 projects: PROJECT_LOAD answers NOT_ALLOWED.
 
-## 6. Settings by panel position
+## 6. Settings by menu position
 
 ### 6.1 Addresses
 
-A setting is addressed as it appears on the panel: **track, lane, page, screen, knob**, one byte each.
+A setting is addressed as it appears on the screen: **track, lane, page, screen, knob**, one byte each.
 
-- **track**: 0..2 the synth tracks (the panel's tracks 1 to 3), 3 the drum kit.
+- **track**: 0..2 the synth tracks (the instrument's tracks 1 to 3), 3 the drum kit.
 - **lane**: 0..3, the drum lane on track 3 (0 for synth tracks). The four lanes share one kit sound, so most kit
   pages answer the same on every lane; the lane matters for the step knobs (SEQ screen 0) and RETRIGGER.
 - **page**: the firmware's page numbers:
 
-| Page | Name in the client (`PAGE`) | On the panel | Reachable by KNOB_GET/SET |
+| Page | Name in the client (`PAGE`) | On the instrument | Reachable by KNOB_GET/SET |
 | --- | --- | --- | --- |
 | 0 | HOME | the sound: tone, filter, MOD DEPTHS, voice | yes |
 | 1 | ENV | amp envelope, mod envelope, MOD SET | yes |
@@ -253,7 +253,7 @@ KNOB_SET first limits the value to low..high (asking 300 for a 60..240 tempo kee
 turns the knob by the difference. If the knob cannot reach the value (a knob whose turns skip values), the
 reply is NOT_ALLOWED with the value kept. The reply always carries before, kept and text when the address was
 valid. NOT_AVAILABLE (a knob without a setting for this track, such as HOME screen 3 on the kit) and BAD_ARGUMENT
-(an address outside the panel) carry nothing more. KNOB_GET/SET and TITLE answer BUSY while the player's hands
+(an address that does not exist) carry nothing more. KNOB_GET/SET and TITLE answer BUSY while the player's hands
 are on a step or the SAVE menu is open.
 
 ### 6.4 Many knobs in one exchange (capability 0x200000)
@@ -266,9 +266,9 @@ are on a step or the SAVE menu is open.
 Items are answered, and for KNOB_SET_MANY applied, in order while the largest possible item still fits the 120-byte
 reply: about 23 without text, 3 to 10 with text. The answered count tells the client which items were applied;
 it sends the rest again. Each item has its own result exactly as KNOB_GET/KNOB_SET would give it (BAD_ARGUMENT for
-an address outside the panel, NOT_AVAILABLE for a knob with no setting for that track, NOT_ALLOWED with the kept
+an address that does not exist, NOT_AVAILABLE for a knob with no setting for that track, NOT_ALLOWED with the kept
 value when the knob could not reach the value); one failing item does not stop the others. The whole request
-answers BUSY while a step is held or edited by hand or the SAVE menu is open. The panel does not move.
+answers BUSY while a step is held or edited by hand or the SAVE menu is open. The screen does not move.
 
 ## 7. Commands
 
@@ -281,7 +281,7 @@ All requests and replies below; replies are listed after the result byte.
 | 0x01 | HELLO | 5.1 | 5.1 | `hello()` |
 | 0x03 | PING | none | playing, change counter u16 (moves whenever a setting, a step, the tempo, the transport or the arrangement changes), 1; from capability 0x800000 also requests dropped because the receive buffer was full u16, replies lost u16 (both since start-up) | `ping()` |
 | 0x41 | STATE | none | 19 bytes, below | `state()` |
-| 0x42 | PANEL | track, lane, page (0..10), screen | none. Shows that page on the instrument's screen (the one command that moves the panel) | `panel()` |
+| 0x42 | PANEL | track, lane, page (0..10), screen | none. Shows that page on the instrument's screen (the one command that moves the screen) | `panel()` |
 
 STATE reply, bytes after the result:
 
@@ -289,7 +289,7 @@ STATE reply, bytes after the result:
 | --- | --- |
 | 1 | Playing |
 | 2 | Recording |
-| 3 | Panel cursor step |
+| 3 | Cursor step on the instrument |
 | 4 | Active pattern |
 | 5 | Queued pattern, 255 none |
 | 6 | Song position: the block playing |
@@ -314,7 +314,7 @@ STATE reply, bytes after the result:
 
 The bank holds 128 synth sounds and 9 kits. SOUND_LOAD does what choosing the sound in the browser
 does; it replaces the track's tone, filter, envelopes, sends and LFOs and keeps the rest (PATCH slots, glide,
-the track's drive and modulation-effect settings, sequencer, arpeggiator, mixer). MIXER sets the panel's mutes
+the track's drive and modulation-effect settings, sequencer, arpeggiator, mixer). MIXER sets the instrument's mutes
 and solos, not an arrangement block's (7.5). MODES polyphony is what OCT- + PLAY does on HOME; Chord mode exists
 on the SMK-37 Pro only.
 
@@ -327,31 +327,31 @@ on the SMK-37 Pro only.
 | 0x36 | STEPS_SPARSE | pattern (255 = the playing one; 0..10 with capability 0x1000000, without it another pattern answers BAD_ARGUMENT), lane mask (bit 0..2 tracks 1..3, bit 3..6 drum lanes 1..4), first lane 0..6, first step 0..63 | streamed (2.4): per part, flags (bit 0: more parts follow), part number, then entries of lane (0..6), step, and the 10-byte step record (8.1), nine to a part; only steps that are on, in lane then step order | `stepsSparse(lanes, pattern?)` (capability 0x400000) |
 
 Without a pattern byte, steps are read from and written to **the pattern that is playing**, or when stopped the
-one selected, as the panel does. STEPS_WRITE answers BUSY as a whole while the player's hands are on a step;
+one selected, as the instrument does. STEPS_WRITE answers BUSY as a whole while the player's hands are on a step;
 otherwise each step has its own result, so one bad step does not stop the others.
 
 **Steps of a pattern that is not playing (capability 0x1000000).** The other patterns are kept compressed in the
 instrument's pattern store. With a pattern byte the instrument decodes that pattern, reads or changes the steps
 there, and for a change stores it again. The playing pattern is not touched and goes on playing; nothing is
-selected and the panel does not move. Naming the playing pattern by its number is the same as leaving the byte
+selected and the screen does not move. Naming the playing pattern by its number is the same as leaving the byte
 out. Firmware without the capability answers BAD_LENGTH to the longer STEPS_READ and STEPS_WRITE and
 BAD_ARGUMENT to another pattern in STEPS_SPARSE; there a client selects the pattern (7.4), which changes what
 plays.
 
-- **BUSY** while a pattern switch is queued or under way (from the panel, PATTERN_SELECT, a chain or the song's
+- **BUSY** while a pattern switch is queued or under way (from the instrument, PATTERN_SELECT, a chain or the song's
   next block: it lasts until the bar line; while such a switch waits, the pattern that is still playing also
   answers BUSY when named by its number), while a project load or save holds the store, after a pattern-clock
   fault until the instrument has reset it, and for a write while a hand is on a step or the SAVE menu is open.
   A client asks again. A STEPS_SPARSE stream that a switch overtakes ends with a part whose result is BUSY.
 - **NOT_AVAILABLE** for reading a pattern that was never used (PATTERN_INFO's used bits tell).
 - **A write makes a pattern that was never used**, when at least one of its steps is taken: no other steps, and
-  the track lengths and speeds of the pattern playing at that moment. (Selecting an unused pattern on the panel
+  the track lengths and speeds of the pattern playing at that moment. (Selecting an unused pattern by hand
   makes it a copy of the one being left; a write does not copy.)
 - **FULL** when the pattern store cannot take the changed pattern: the reply is the result byte alone and the
   pattern is as it was. A write to a pattern that is not playing may fill the store only up to its size less the
   room a later pattern switch needs (PATTERN_INFO with a pattern gives both numbers; 4,097 of 8,432 bytes on the
   FM-1 and the SMK-37 Pro). A write that does not make the stored pattern larger is always taken. The store can
-  already be fuller than that through the panel; then only such writes are taken.
+  already be fuller than that by hand; then only such writes are taken.
 - Step results are the ones of the playing pattern: the same request gives the same pattern either way.
 - Track lengths and speeds of a stored pattern cannot be set (they are the SEQ settings of the playing pattern);
   PATTERN_INFO reads them. Notices (9) tell only of the playing pattern's steps.
@@ -378,7 +378,7 @@ plays it still answers OK, but the song chooses the patterns: a client should no
 TRANSPORT answers NOT_ALLOWED while the instrument follows external MIDI clock. A start at a
 block needs SONG mode (else NOT_ALLOWED) and a stopped transport (else BUSY); the instrument selects that block's
 pattern and then starts, so `playing` turns true a moment later. Plain start (1) in SONG mode starts the song at
-block 0, as the panel's PLAY does. There is no "continue".
+block 0, as the PLAY button does. There is no "continue".
 
 ### 7.5 Arrangement
 
@@ -432,7 +432,7 @@ the buffer.
 | 2 | Velocity 1..127 (0 is written as 100) | Velocity |
 | 3-4 | Length in 1/16 of a step, 1..1024 (0 is written as 16, one step) | Length 0..1024, 0 = the sound's own tail |
 | 5 | Condition (8.2), 0..144 | Condition |
-| 6 | Timing offset, signed, in 1/128 notes; limited as the panel limits it, so it never moves a step past its neighbours (for example +60 is kept as +7 on a 1/16 track) | Timing offset |
+| 6 | Timing offset, signed, in 1/128 notes; limited as it is by hand, so it never moves a step past its neighbours (for example +60 is kept as +7 on a 1/16 track) | Timing offset |
 | 7 | Chord note 1: semitones above byte 1, 1..31, or 0 | Retrig: bits 0-2 extra hits 0..7, bits 3-5 spacing (1/128 note shifted left by 0..7) |
 | 8 | Chord note 2 | 0 |
 | 9 | Chord note 3 | 0 |
@@ -488,7 +488,7 @@ shape of those commands' replies:
 | --- | --- | --- |
 | 0x71 | A knob a hand turned | track, lane, page, screen, knob, value s32, text z (the step knobs of SEQ screen 0 are told as steps) |
 | 0x30 | A lane's steps changed | track, lane |
-| 0x41 | The panel, the transport, the pattern or the tempo changed; and the step positions, at most four times a second while playing | the STATE body |
+| 0x41 | A control, the transport, the pattern or the tempo changed; and the step positions, at most four times a second while playing | the STATE body |
 | 0x43 | Mutes or solos changed | the MIXER body |
 | 0x44 | Polyphony or Chord mode changed | the MODES body |
 | 0x39 | The arrangement changed | none |
@@ -504,8 +504,8 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
 
 1. Flash is written only by PROJECT_LOAD and PROJECT_SAVE, through the SAVE menu's code and checks.
 2. Changes are refused (BUSY) while a step is held or edited by hand or the SAVE menu is open.
-3. Values are limited exactly as the panel limits them, because they go through the panel's code.
-4. A remote change does not move the panel (only PANEL does).
+3. Values are limited exactly as they are by hand, because they go through the same code as the controls.
+4. A remote change does not move the screen (only PANEL does).
 5. The instrument never waits for a client; a reply that does not fit is dropped.
 
 ## 11. Known gaps in version 1
@@ -558,7 +558,7 @@ section adds no code to its audio or control paths.
 
 | Firmware | How a computer controls it today | What maps onto JCP |
 | --- | --- | --- |
-| monome norns | OSC: parameters by string id (`/param/<id> value`), and the panel by `/remote/enc n delta` and `/remote/key n state` | Both of JCP's layers: ids are version 2's names; enc/key are KNOB_SET and PANEL. A norns script could answer JCP over its OSC port (15.3) |
+| monome norns | OSC: parameters by string id (`/param/<id> value`), and encoders and keys by `/remote/enc n delta` and `/remote/key n state` | Both of JCP's layers: ids are version 2's names; enc/key are KNOB_SET and PANEL. A norns script could answer JCP over its OSC port (15.3) |
 | Synthstrom Deluge (community firmware) | JSON commands in SysEx under its own ID (file access, version, features); MIDI Follow maps CCs to the active clip's parameters, with feedback | Same transport shape (SysEx, request/answer with a sequence number). Songs are files, so steps and arrangement would come through a project file rather than live |
 | Dirtywave M8 (headless) | Serial, SLIP-framed: the screen is mirrored, keys are sent as a bitmask | PANEL and the knob layer; the same decoded JCP message can be SLIP-framed (15.3) |
 | Zynthian | OSC "CUIA": user-interface actions by name, mostly one-way; mixer state over OSC | UI actions are JCP's PANEL / KNOB_SET; one-way is what JCP's notices fix |
@@ -618,7 +618,7 @@ between transports without reading them.
 ### 15.4 JCP and MIDI 2.0 Property Exchange
 
 Property Exchange (MIDI-CI) carries JSON resources over SysEx. JCP stays binary, because the FM-1's receive
-buffer is 640 bytes and its send queue 192, and because the panel layer answers in about 1.5 ms. The two meet at
+buffer is 640 bytes and its send queue 192, and because the knob commands answer in about 1.5 ms. The two meet at
 the level of names: a bridge (on the computer, or in a larger instrument's firmware) can offer JCP's controls as
 Property Exchange resources.
 
