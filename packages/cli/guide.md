@@ -77,7 +77,7 @@ one `song write` for the whole arrangement over many small calls.
   or KICK3; lane 2 SNARE, CLAP or RIM; lane 3 OHAT, CHAT or PHAT; lane 4 CYMB, PERC or TOM. `jamesos drums` shows
   which, and `jamesos drums set CLAP TOM` changes them (each name belongs to one lane). A kit from the bank
   changes the character of all of them; it does not change which sound a lane plays.
-- Older firmware. JamesOS 1.0 (build 3536) has no command for the engine or for a lane's sound. `engine set`
+- Older firmware. Before build 3539, JamesOS has no command for the engine or for a lane's sound. `engine set`
   then sends a MIDI program change on the track's MIDI channel, so that channel must not be OFF
   (`jamesos get global.midi.channel.track1`; the command says so when it is). `drums` still reads the lanes;
   `drums set` is refused and the person changes the lane's sound by hand. The commands tell you which case you

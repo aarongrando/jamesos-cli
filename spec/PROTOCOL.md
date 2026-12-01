@@ -194,7 +194,7 @@ Reply after the result byte:
 | 24 | 0x1000000 | Steps of any pattern: the pattern byte of STEPS_READ, STEPS_WRITE and STEPS_SPARSE, and PATTERN_INFO with a pattern (7.3, 7.4). |
 | 25 | 0x2000000 | ENGINE, ENGINE_SET, DRUM_VOICE, DRUM_VOICE_SET (7.2) |
 
-JamesOS 1.0 answers 0x1FFF13D (bits 0, 2 to 5, 8 and 12 to 24); firmware after it adds bit 25. A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
+JamesOS 1.0 answers 0x3FFF13D (bits 0, 2 to 5, 8 and 12 to 25); its first build, 3536, answers without bit 25. A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
 projects: PROJECT_LOAD answers NOT_ALLOWED.
 
 ## 6. Settings by menu position
@@ -553,7 +553,7 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
   bytes it does not know at the end of a body, notices it does not know, and capability bits it does not know.
 - A change to an existing field's meaning is a new major version, negotiated with HELLO's version range.
 - Commands 0x78..0x7F are free for experiments and are not part of this specification.
-- Capability 0x2000000 (engines and drum lane sounds) is the first addition after JamesOS 1.0.
+- Capability 0x2000000 (engines and drum lane sounds) came with JamesOS 1.0 build 3539.
 
 ## 13. Conformance
 
