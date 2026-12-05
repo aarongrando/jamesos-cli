@@ -37,6 +37,7 @@ git clone https://github.com/aarongrando/jamesos-cli.git
 cd jamesos-cli
 npm install
 npm install -g ./packages/cli
+node packages/cli/src/after-install.js   # says whether new terminals will find jamesos
 jamesos --help
 ```
 
