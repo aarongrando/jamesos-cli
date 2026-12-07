@@ -24,6 +24,7 @@ jamesos song write "1x4/DRUMS 1x8/fill1/A64 2x8/T3"
 jamesos block 3 mute=DRUMS A=64               # one block of the song; the others are left alone
 jamesos play --block 2
 jamesos stop
+jamesos silence                              # stopped: end every note and effect tail still sounding
 jamesos undo                                 # takes back the last changing command; again for the one before
 jamesos project save 5 --name "DARK HOUSE" --yes   # writes flash: only when you mean it
 ```
@@ -44,6 +45,10 @@ jamesos project save 5 --name "DARK HOUSE" --yes   # writes flash: only when you
   `FILL`, `NOFILL`, `1:2` to `8:8`.
 - **Song notation:** `PATTERNxBARS` blocks separated by spaces, with options after slashes: a mute list (`DRUMS`,
   `SYNTHS`, `ALL` or `T1+D2`), `fill1`/`fill2`/`fill4`, `A0..127` and `B0..127` for SONG A and SONG B.
+- **Reading saved projects:** `jamesos project list` and `project read` work only while nothing sounds on the
+  instrument. When a note is held or latched, or an effect tail does not die away, they say so and name the
+  remedy: `jamesos stop`, then `jamesos silence`, which ends every note and tail as the SAVE button does before it
+  acts. It changes nothing in the project and saves nothing. Nothing is silenced unless you run it.
 - **Nothing is saved** unless you run `project save ... --yes`. `project load ... --yes` discards unsaved edits.
 
 ### Sharing one unit, or working without one
@@ -75,7 +80,7 @@ For a person deciding whether to let an AI assistant use this tool. Each line be
   read-only questions (identity, session, the saved-project list and a project read).
 - **Undo is a convenience on this computer, not a safety net for everything.**
   - It records what these commands replace: `set`, `sound load`, `engine set`, `drums set`, `lane write`, `song write`, `block`, `mute` and
-    `solo`, and `snapshot restore`. It does not record `pattern`, `play` and `stop`, the low-level commands (`knob
+    `solo`, and `snapshot restore`. It does not record `pattern`, `play`, `stop` and `silence`, the low-level commands (`knob
     set`, `steps write`, `poly`, `transport`, `panel`), or a project save or load, so none of those can be undone.
   - The journal is the file `~/.jamesos/undo.json` (or `$JAMESOS_HOME/undo.json`), the last 30 changes for each
     unit. It lives on this computer only: another computer has its own, or none.

@@ -11,7 +11,7 @@ export const RESULT = ['ok', 'unknown command', 'bad length', 'bad argument', 'n
 export const STEPS = 64, TRACKS = 4, DRUM_TRACK = 3, LANES = 4, PATTERNS = 11, STEP_BYTES = 10;
 /** Capability bits of HELLO. */
 export const CAP = { SESSION_READ: 0x100, PLAYHEAD: 0x2000, SOUNDS: 0x4000, MIXER: 0x8000, NOTICES: 0x10000, MODES: 0x20000, START_AT_BLOCK: 0x40000,
-  BLOCK_SETTINGS: 0x80000, PROJECT_SLOTS: 0x100000, KNOB_BATCH: 0x200000, SPARSE_STEPS: 0x400000, PING_COUNTERS: 0x800000, ANY_PATTERN: 0x1000000, ENGINES: 0x2000000 };
+  BLOCK_SETTINGS: 0x80000, PROJECT_SLOTS: 0x100000, KNOB_BATCH: 0x200000, SPARSE_STEPS: 0x400000, PING_COUNTERS: 0x800000, ANY_PATTERN: 0x1000000, ENGINES: 0x2000000, SILENCE: 0x4000000 };
 /** The lanes of STEPS_SPARSE, in its order: [track, lane]. */
 export const SPARSE_LANES = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3]];
 
@@ -395,5 +395,18 @@ export class Jcp {
   async projectLoad(slot) { return this.#project(0x51, [slot]); }
   /** A slot that holds data the firmware cannot read (the menu's USED DATA or OLD FORMAT) is refused unless `replace` is set. */
   async projectSave(slot, name = '', { replace = false } = {}) { return this.#project(0x52, [slot | (replace ? 0x40 : 0), ...[...name.toUpperCase().slice(0, 12)].map(c => c.charCodeAt(0))]); }
+  /** End every note and effect tail on a stopped unit (SILENCE, capability 0x4000000), as the SAVE button does before
+   *  it acts: held, latched and stuck notes, delay and reverb tails. Nothing is written to flash and the project is
+   *  not changed. The unit opens its project store (the saved-project list, a project read) only when nothing
+   *  sounds; this is how a client gets it there. Refused with code 'unsupported' by firmware without the command,
+   *  'player active' while the transport runs, 'busy' while a step is held or the SAVE menu is open. Repeating it
+   *  is safe. */
+  async silence() {
+    if (!this.can(CAP.SILENCE)) throw new JcpError('this firmware is too old to be silenced from the computer (it has no SILENCE command, capability 0x4000000): update JamesOS, or let the sound die away and switch HOLD off by hand', 'unsupported');
+    const r = await this.request(0x53, [], { timeout: 2000, attempts: 3 });   // the unit rebuilds its engines and effects: longer than a read
+    if (r[0] === 7) throw new JcpError('the sequencer is playing, so the unit was not silenced: stop it first', 'player active');
+    if (r[0] === 6) throw new JcpError('the unit is busy, so it was not silenced: a step is held or the SAVE menu is open, or the sound could not be ended just now. Try again', 'busy');
+    if (r[0] !== 0) throw new JcpError(`the unit refused: ${RESULT[r[0]] ?? r[0]}`, RESULT[r[0]] ?? 'refused');
+  }
   async blockWrite(block, { mute = 0, fill = 0, songA = 0, songB = 0 } = {}) { await this.ok(0x3B, [block, mute, fill, songA, songB]); }
 }

@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { loadCodecs, Device, SimulatedUnit, listPorts, openPort, openTransport, Jcp } from '@jamesos/core';
 import { prepareJcpCommand } from './jcp-commands.js';
-import { prepareAgentCommand, runAgentCommand, AGENT_HELP } from './agent-commands.js';
+import { prepareAgentCommand, runAgentCommand, storeBusyHelp, AGENT_HELP } from './agent-commands.js';
 import { serve } from './serve.js';
 import { noSaveSet } from './no-save.js';
 
@@ -14,7 +14,8 @@ Inspecting and low-level control (JSON out):
 
   jamesos devices                      list connected units
   jamesos state                        every setting as it is now, saved or not, as JSON
-  jamesos project list                 the 12 saved project slots
+  jamesos project list                 the 12 saved project slots (list and read need a unit on which nothing
+                                       sounds; jamesos silence makes it so)
   jamesos project read <slot> [--out FILE]
                                        one saved project: settings, arrangement, patterns
                                        (--out also writes the project file as the unit saved it)
@@ -164,11 +165,11 @@ async function main() {
       const { pattern, ...settings } = codecs.sessions.decode(await device.readSession());
       print({ unit: identity, settings });
     } else if (command === 'project' && sub === 'list') {
-      print({ unit: await device.identity(), slots: (await device.listProjects()).map(s => ({ ...s, slot: s.slot + 1 })) });
+      print({ unit: await device.identity(), slots: (await device.listProjects().catch(e => { throw storeBusyHelp(e); })).map(s => ({ ...s, slot: s.slot + 1 })) });
     } else if (command === 'project' && sub === 'read') {
       const slot = Number(value);
       if (!Number.isInteger(slot) || slot < 1 || slot > 12) return fail('project read needs a slot from 1 to 12');
-      const { name, payload } = await device.readProject(slot - 1);
+      const { name, payload } = await device.readProject(slot - 1).catch(e => { throw storeBusyHelp(e); });
       if (a.out) writeFileSync(a.out, payload, { flag: 'wx' });          // never overwrites a file
       print({ slot, name, bytes: payload.length, ...describeProject(codecs, payload, a.raw) });
     } else fail(`unknown command "${[command, sub].filter(Boolean).join(' ')}"; try jamesos --help`);

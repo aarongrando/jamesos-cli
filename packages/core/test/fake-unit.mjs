@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A unit for tests: a transport that answers the step and pattern commands of JCP from eleven patterns kept in
-// memory, as the firmware does with (`anyPattern: true`, capability 0x1000000) or without the pattern byte.
+// memory, as the firmware does with (`anyPattern: true`, capability 0x1000000) or without the pattern byte, and
+// SILENCE (`silence: true`, capability 0x4000000): `sounding` turns false, refused while playing or `handsOn`.
 import { encodeJcp, decodeJcp } from '../src/jcp.js';
 
-const OK = 0, BAD_LENGTH = 2, BAD_ARGUMENT = 3, BUSY = 6, NOT_AVAILABLE = 9, FULL = 11;
+const OK = 0, BAD_LENGTH = 2, BAD_ARGUMENT = 3, BUSY = 6, PLAYER_ACTIVE = 7, NOT_AVAILABLE = 9, FULL = 11;
 const blank = () => Array.from({ length: 7 }, () => Array.from({ length: 64 }, () => [0, 60, 100, 16, 0, 0, 0, 0, 0, 0]));
 
-export function fakeUnit({ anyPattern = true, playing = false } = {}) {
-  const unit = { patterns: Array.from({ length: 11 }, () => null), active: 0, playing, log: [], busy: 0, full: false, listener: null };
+export function fakeUnit({ anyPattern = true, playing = false, silence = true } = {}) {
+  const unit = { patterns: Array.from({ length: 11 }, () => null), active: 0, playing, log: [], busy: 0, full: false, listener: null, sounding: true, handsOn: false };
   unit.patterns[0] = blank();
   const lane = (track, l) => track < 3 ? track : 3 + l;
   const answer = (cmd, b) => {
     unit.log.push([cmd, ...b]);
-    if (cmd === 0x01) { const caps = 0xFFF13D | (anyPattern ? 0x1000000 : 0); return [OK, b[0], b[1], 1, 1, 1, 22, 0, caps & 255, caps >> 8 & 255, caps >> 16 & 255, caps >>> 24, 0, 0, 0, 0, 4, 3, 4, 64, 11, 64, 4, 2, 2, 0, 1, 249, 1, 120, ...[...'FAKE_1'].map(c => c.charCodeAt(0)), 0]; }
+    if (cmd === 0x01) { const caps = 0xFFF13D | (anyPattern ? 0x1000000 : 0) | (silence ? 0x4000000 : 0); return [OK, b[0], b[1], 1, 1, 1, 22, 0, caps & 255, caps >> 8 & 255, caps >> 16 & 255, caps >>> 24, 0, 0, 0, 0, 4, 3, 4, 64, 11, 64, 4, 2, 2, 0, 1, 249, 1, 120, ...[...'FAKE_1'].map(c => c.charCodeAt(0)), 0]; }
     if (cmd === 0x41) return [OK, unit.playing ? 1 : 0, 0, 0, unit.active, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 120, 0];
     const used = () => unit.patterns.reduce((m, p, i) => m | (p ? 1 << i : 0), 0);
     if (cmd === 0x34) {
@@ -20,6 +21,13 @@ export function fakeUnit({ anyPattern = true, playing = false } = {}) {
       if (!anyPattern || !b.length) return head;
       if (b[0] > 10) return [BAD_ARGUMENT];
       return [...head, unit.patterns[b[0]] ? 1 : 0, ...(unit.patterns[b[0]] ? [16, 16, 32, 16, 1, 1, 1, 1] : [0, 0, 0, 0, 0, 0, 0, 0]), 0x34, 0x02, 0x01, 0x10];
+    }
+    if (cmd === 0x40) { unit.playing = b[0] !== 0; if (unit.playing) unit.sounding = true; return [OK]; }
+    if (cmd === 0x53 && silence) {
+      if (b.length) return [BAD_LENGTH];
+      if (unit.handsOn) return [BUSY];
+      if (unit.playing) return [PLAYER_ACTIVE];
+      unit.sounding = false; return [OK];
     }
     if (cmd === 0x33) { if (b[0] > 10) return [BAD_ARGUMENT]; unit.patterns[b[0]] ??= structuredClone(unit.patterns[unit.active]); unit.active = b[0]; return [OK]; }
     // which pattern a step request means: an index, or a result code in an array

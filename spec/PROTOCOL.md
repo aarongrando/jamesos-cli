@@ -129,8 +129,8 @@ Every reply body starts with a result byte.
 | 2 | BAD_LENGTH | Body length wrong for the command |
 | 3 | BAD_ARGUMENT | A field out of range: track, lane, page, screen, knob, step, count, pattern, block, slot, name character, an invalid chord |
 | 4..5 | (reserved) | NO_SESSION, NOT_CONTROLLER: not used in version 1 |
-| 6 | BUSY | A step is held or edited by hand, the SAVE menu is open, or the change could not be made safely now (retry). Steps of a pattern that is not playing (7.3): a pattern switch is queued or under way, or a project is being loaded or saved |
-| 7 | PLAYER_ACTIVE | PROJECT_LOAD / PROJECT_SAVE while the transport runs |
+| 6 | BUSY | A step is held or edited by hand, the SAVE menu is open, or the change could not be made safely now (retry). SILENCE that could not end the sound now. Steps of a pattern that is not playing (7.3): a pattern switch is queued or under way, or a project is being loaded or saved |
+| 7 | PLAYER_ACTIVE | PROJECT_LOAD / PROJECT_SAVE / SILENCE while the transport runs |
 | 8 | NOT_ALLOWED | KNOB_SET could not reach the asked value (reply still gives the kept value); TRANSPORT while external clock is on, or a song start in PATTERN mode; a SONG_WRITE record that breaks a rule; a project load or save the SAVE menu refused (with its message) |
 | 9 | NOT_AVAILABLE | The addressed knob has no setting for this track now (KNOB_GET/SET); MODES for a switch this product lacks; reading the steps of a pattern that was never used |
 | 10 | UNSUPPORTED | TRANSPORT with a block on an instrument without the arranger |
@@ -193,8 +193,10 @@ Reply after the result byte:
 | 23 | 0x800000 | PING carries the dropped-request and lost-reply counters (7.1) |
 | 24 | 0x1000000 | Steps of any pattern: the pattern byte of STEPS_READ, STEPS_WRITE and STEPS_SPARSE, and PATTERN_INFO with a pattern (7.3, 7.4). |
 | 25 | 0x2000000 | ENGINE, ENGINE_SET, DRUM_VOICE, DRUM_VOICE_SET (7.2) |
+| 26 | 0x4000000 | SILENCE (7.6) |
+| 28..31 | | Never used by JamesOS: another firmware's own meanings (15.2) |
 
-JamesOS 1.0 answers 0x3FFF13D (bits 0, 2 to 5, 8 and 12 to 25); its first build, 3536, answers without bit 25. A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
+JamesOS 1.0 answers 0x3FFF13D (bits 0, 2 to 5, 8 and 12 to 25); its first build, 3536, answers without bit 25. JamesOS 1.0 does not set bit 26. A client checks the bit it needs; another firmware may set fewer. The WebAssembly build also sets bit 20 and answers PROJECT_INFO, but has no saved
 projects: PROJECT_LOAD answers NOT_ALLOWED.
 
 ## 6. Settings by menu position
@@ -425,6 +427,7 @@ the playing block applies at once, others when the block next starts.
 | 0x50 | PROJECT_INFO | none | loaded slot + 1 (0 none), slot count (12) | `projectInfo()` |
 | 0x51 | PROJECT_LOAD | slot 0..11 | loaded slot + 1, then the SAVE menu's message z (empty on success) | `projectLoad()` |
 | 0x52 | PROJECT_SAVE | slot 0..11, plus 0x40 to replace a slot whose data cannot be read; then a name of 0..12 characters from space, A-Z, 0-9, `-`, `_` | as PROJECT_LOAD | `projectSave(slot, name?, { replace })` |
+| 0x53 | SILENCE | none | none | `silence()` (capability 0x4000000) |
 
 These run the SAVE menu's own load and save, with its checks. The transport must be stopped (else
 PLAYER_ACTIVE). Polyphony is left and sounding notes and effect tails are silenced first, as the SAVE button
@@ -435,6 +438,16 @@ writes the working copy to flash. PROJECT_SAVE overwrites the slot; without a na
 OVERWRITE? first. Adding 0x40 to the slot byte replaces it. A refusal answers NOT_ALLOWED with the menu's words (`STORE LOCKED`, `NO PROJECT`,
 `STORE FULL`, ...). Each takes seconds: a client waits up to 12 s for the reply and may repeat the request, which
 loads or saves the same thing again.
+
+**SILENCE** ends every note and effect tail on a stopped instrument, as the SAVE button does before it acts: held,
+latched and stuck notes, HOLD and the arpeggiator's keys, delay and reverb tails. Polyphony is left first, as for a
+load or a save, and comes back on its own where its conditions still hold. It writes nothing to flash and changes
+nothing in the project. The instrument opens its project store only while nothing sounds, so the saved-project
+list and a project read (11, gap 4) are refused while a note is held or a tail does not die away; SILENCE is how a
+client ends that without a hand on the instrument. It answers BAD_LENGTH to a body, BUSY while a step is held or
+edited by hand or the SAVE menu is open, or when the sound could not be ended now (ask again), and PLAYER_ACTIVE
+while the transport runs: a client stops the transport first. Repeating it is safe. A client checks the capability
+bit before it sends the command; firmware without it answers UNKNOWN_COMMAND.
 
 ### 7.7 Session record (capability 0x100)
 
@@ -554,6 +567,7 @@ until the next HELLO; after a PROJECT_LOAD they start again from the new state.
 - A change to an existing field's meaning is a new major version, negotiated with HELLO's version range.
 - Commands 0x78..0x7F are free for experiments and are not part of this specification.
 - Capability 0x2000000 (engines and drum lane sounds) came with JamesOS 1.0 build 3539.
+- Capability 0x4000000 (SILENCE) is not in JamesOS 1.0.
 
 ## 13. Conformance
 
@@ -616,7 +630,7 @@ and 15.3 below.
 | Steps | STEPS_READ, STEPS_WRITE; optionally STEPS_SPARSE; optionally a pattern number in all three | 0x4, 0x400000, 0x1000000 |
 | Patterns and arrangement | PATTERN_SELECT, PATTERN_INFO, SONG_READ, SONG_WRITE; optionally BLOCK_READ / BLOCK_WRITE | 0x8, 0x10, 0x80000 |
 | Sounds | SOUND_NAME, SOUND_LOAD; optionally ENGINE, ENGINE_SET, DRUM_VOICE, DRUM_VOICE_SET | 0x4000, 0x2000000 |
-| Projects | PROJECT_INFO, PROJECT_LOAD, PROJECT_SAVE | 0x100000 |
+| Projects | PROJECT_INFO, PROJECT_LOAD, PROJECT_SAVE; optionally SILENCE | 0x100000, 0x4000000 |
 | Notices | the notices of section 9 | 0x10000 |
 
 - **Controls without pages.** "Page, screen, knob" are coordinates, not a demand for a screen: a firmware without
@@ -625,8 +639,8 @@ and 15.3 below.
   text. A norns script's parameter list, for example, becomes pages of four.
 - **Steps that are not 64 to a track** use the limits in HELLO; the step record (8.1) is unchanged. A firmware
   without chords leaves bytes 7 to 9 zero; one without drum lanes answers BAD_ARGUMENT for lanes above 0.
-- **Room for a firmware's own commands and settings:** commands 0x90 to 0x9F, capability bits 24 to 31 and step
-  conditions 145 to 255 are never used by JamesOS; a firmware's own meanings go there, and a client that does not
+- **Room for a firmware's own commands and settings:** commands 0x90 to 0x9F, capability bits 28 to 31 and step
+  conditions 145 to 255 are never used by JamesOS (its own capability bits are 0 to 27, section 5.2); a firmware's own meanings go there, and a client that does not
   know them ignores them.
 
 ### 15.3 Other transports

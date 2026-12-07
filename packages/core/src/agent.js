@@ -409,6 +409,9 @@ export class Unit {
   }
   async play(block) { await this.jcp.transport(true, block === undefined ? undefined : block - 1); }
   async stop() { await this.jcp.transport(false); }
+  /** End every note and effect tail on a stopped unit, so that it opens its project store (project list, project
+   *  read). Changes neither the project nor flash. Firmware without the command is refused with a message saying so. */
+  async silence() { await this.jcp.silence(); }
   async selectPattern(n) { await this.jcp.patternSelect(n - 1); }
   /** Save the live project to a slot (1..12). Writes flash; callers must only do this when the person asked. */
   async projectSave(slot, name = '', options = {}) { return this.jcp.projectSave(slot - 1, name, options); }

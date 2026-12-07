@@ -48,6 +48,10 @@ Playing and editing (plain text out; add --json for JSON):
                                         change only those things on block N (or give the whole block: 2x8/DRUMS/fill1);
                                         mutes, fill, A and B can change while the song plays, pattern and bars cannot
   jamesos play [--block N] | jamesos stop
+  jamesos silence                       with the sequencer stopped: end every note and effect tail (a held, latched
+                                        or stuck note, a delay or reverb that does not die away), as the SAVE button
+                                        does before it acts. The project is not changed and nothing is saved. project
+                                        list and project read need a silent unit
   jamesos mute T1 D3 ... | none         mutes, as on the instrument (T1..T3 tracks, D1..D4 drum lanes, DRUMS, SYNTHS, ALL)
   jamesos solo T2 ... | none
   jamesos undo [N] [--list]             put back what a changing command replaced (settings, a sound, a lane, the
@@ -74,7 +78,7 @@ Playing and editing (plain text out; add --json for JSON):
   --device emu:PATH                     the firmware as WebAssembly instead of a unit (nothing touches hardware)
 `;
 
-const AGENT = new Set(['summary', 'status', 'names', 'get', 'set', 'sounds', 'engine', 'drums', 'lane', 'pattern', 'song', 'block', 'play', 'stop', 'mute', 'solo', 'undo', 'snapshot', 'guide']);
+const AGENT = new Set(['summary', 'status', 'names', 'get', 'set', 'sounds', 'engine', 'drums', 'lane', 'pattern', 'song', 'block', 'play', 'stop', 'silence', 'mute', 'solo', 'undo', 'snapshot', 'guide']);
 
 /** The command if it is one of these, else null (the low-level commands handle it). Validates before opening MIDI. */
 export function prepareAgentCommand(a) {
@@ -194,6 +198,14 @@ export function prepareAgentCommand(a) {
   }
   if (command === 'play') { const block = a.block === undefined ? undefined : int(a.block, '--block', 1, 64); return { run: async u => { await u.play(block); return out(block ? `playing from block ${block}` : 'playing', { playing: true, block }); } }; }
   if (command === 'stop') return { run: async u => { await u.stop(); return out('stopped', { playing: false }); } };
+  if (command === 'silence') {
+    if (sub !== undefined) throw new Error('usage: jamesos silence');
+    return { run: async u => {
+      try { await u.silence(); }
+      catch (e) { if (e?.code === 'player active') throw new Error('the sequencer is playing, so the unit was not silenced: run jamesos stop first, then jamesos silence'); throw e; }
+      return out('silent: every note and effect tail ended', { silent: true });
+    } };
+  }
   if (command === 'mute' || command === 'solo') {
     const list = [sub, ...rest].filter(Boolean); if (!list.length) throw new Error(`usage: jamesos ${command} T1 D3 ... | none`);
     const names = list.length === 1 && list[0].toLowerCase() === 'none' ? [] : list;
@@ -272,6 +284,12 @@ function int(value, name, low, high) {
   const n = Number(value);
   if (value === undefined || !Number.isInteger(n) || n < low || n > high) throw new Error(`${name} must be a whole number from ${low} to ${high}`);
   return n;
+}
+/** A project list or project read that the unit refused because something sounds (a DeviceError with code 'busy'):
+ *  the same error with the remedy named. Any other error comes back as it is. Nothing is silenced here. */
+export function storeBusyHelp(error) {
+  if (error?.code !== 'busy') return error;
+  return Object.assign(new Error(`${error.message.replace(/\. Stop it, let it fall silent and try again$/, '')}. The unit reads its saved projects only while nothing sounds. Nothing was changed. To end the sound from here: jamesos stop if the sequencer is playing, then jamesos silence, then this command again`), { code: 'busy' });
 }
 const lines = r => Object.entries(r).map(([k, v]) => `${k} = ${v}`).join('\n');
 import { stepsText as stepsTextOf, parseSteps as parseStepsOf, parseSong as parseSongOf } from '@jamesos/core';

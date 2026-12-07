@@ -2,7 +2,7 @@
   "name": "@jamesos/core",
   "version": "0.1.0",
   "scripts": {
-    "test": "node --test test/session.test.mjs test/device.test.mjs test/project.test.mjs test/any-pattern.test.mjs",
+    "test": "node --test test/session.test.mjs test/device.test.mjs test/project.test.mjs test/any-pattern.test.mjs test/silence.test.mjs",
     "build:wasm": "sh wasm/build.sh"
   },
   "license": "GPL-3.0-only",

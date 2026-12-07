@@ -149,7 +149,7 @@ Each block is PATTERNxBARS, then options after slashes: who is muted (`DRUMS`, `
 values. Endings and turnarounds are written with FILL steps plus a block's fill bars. A fill covers the block's
 last bars of song time: if the drum pattern is one bar long and the block has `fill1`, the FILL steps play once, in
 the last bar. `jamesos play --block N` starts the song at a block; `jamesos play` starts it at the beginning;
-`jamesos stop` stops. The song stops at its end unless it was written with `--loop-at-end`.
+`jamesos stop` stops; notes and effect tails ring on after a stop, and `jamesos silence` ends them. The song stops at its end unless it was written with `--loop-at-end`.
 
 To change one block and leave the rest alone, use `jamesos block N`:
 
@@ -179,6 +179,12 @@ pattern and bar count cannot, and neither can `song write`: stop first.
 ## When something is refused
 
 - `busy`: the person's hands are on the instrument (a step is held, or the SAVE menu is open). Wait and try again.
+- `the unit is busy, so it will not list its saved projects` (or `read a saved project`): the instrument reads its
+  saved projects only while nothing sounds. A held or latched note, HOLD, or a delay or reverb that does not die
+  away keeps them shut. `jamesos silence` ends every note and effect tail; it needs the sequencer stopped
+  (`jamesos stop`), changes nothing in the project and saves nothing. It cuts what the person hears, so say that
+  you are about to do it, then run the read again. On firmware without the command it says so: then the person
+  lets the sound die away and switches HOLD off by hand.
 - `not allowed` on `play --block`: the song is in pattern mode (`busy`: it is already playing). On `song write`: the song text
   breaks a rule (patterns 1 to 11, bars 1 to 16).
 - `no unit found`: nothing is connected. `several units`: name one with `--device` or set `JAMESOS_DEVICE`.
