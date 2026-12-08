@@ -2,13 +2,30 @@
 // A unit for tests: a transport that answers the step and pattern commands of JCP from eleven patterns kept in
 // memory, as the firmware does with (`anyPattern: true`, capability 0x1000000) or without the pattern byte, and
 // SILENCE (`silence: true`, capability 0x4000000): `sounding` turns false, refused while playing or `handsOn`.
+// Two knobs answer KNOB_GET / KNOB_SET / KNOB_GET_MANY / KNOB_SET_MANY: TEMPO's BPM (60..240) and CLOCK SOURCE, whose
+// range is `clockHigh` (1 as on 1.0: OFF | USB/MIDI; 2 an SMK-37 Pro on 1.1; 3 an FM-1 on 1.1). A value past the
+// end is clamped, as the firmware does, and answered NOT_ALLOWED. `unit.knob(key)` reads one, key 't.l.page.screen.knob'.
 import { encodeJcp, decodeJcp } from '../src/jcp.js';
 
-const OK = 0, BAD_LENGTH = 2, BAD_ARGUMENT = 3, BUSY = 6, PLAYER_ACTIVE = 7, NOT_AVAILABLE = 9, FULL = 11;
+const OK = 0, BAD_LENGTH = 2, BAD_ARGUMENT = 3, BUSY = 6, PLAYER_ACTIVE = 7, NOT_ALLOWED = 8, NOT_AVAILABLE = 9, FULL = 11;
+const w32 = v => [v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24 & 255], z = text => [...[...text].map(c => c.charCodeAt(0)), 0];
+const CLOCK_TEXTS = { 1: ['OFF', 'USB/MIDI'], 2: ['OFF', 'CLOCK', 'CLK/PLAY'], 3: ['OFF', 'CLOCK', 'CLK/PLAY', 'SEND'] };
 const blank = () => Array.from({ length: 7 }, () => Array.from({ length: 64 }, () => [0, 60, 100, 16, 0, 0, 0, 0, 0, 0]));
 
-export function fakeUnit({ anyPattern = true, playing = false, silence = true } = {}) {
+export function fakeUnit({ anyPattern = true, playing = false, silence = true, clockHigh = 3 } = {}) {
   const unit = { patterns: Array.from({ length: 11 }, () => null), active: 0, playing, log: [], busy: 0, full: false, listener: null, sounding: true, handsOn: false };
+  const clockTexts = CLOCK_TEXTS[clockHigh] ?? Array.from({ length: clockHigh + 1 }, (_, i) => i ? `MODE ${i}` : 'OFF');
+  const knobs = {
+    '0.0.3.2.0': { value: 120, low: 60, high: 240, choice: false, label: 'BPM', text: v => String(v) },
+    '0.0.3.2.2': { value: 0, low: 0, high: clockHigh, choice: true, label: 'CLOCK SOURCE', text: v => clockTexts[v] },
+  };
+  unit.knob = key => knobs[key];
+  const knobSet = (b, at) => {                                    // [result, kept] for the address and value at b[at]
+    const k = knobs[b.slice(at, at + 5).join('.')]; if (!k) return [NOT_AVAILABLE];
+    const want = (b[at + 5] | b[at + 6] << 8 | b[at + 7] << 16 | b[at + 8] << 24) | 0;
+    k.value = Math.min(k.high, Math.max(k.low, want));
+    return [k.value === want ? OK : NOT_ALLOWED, k];
+  };
   unit.patterns[0] = blank();
   const lane = (track, l) => track < 3 ? track : 3 + l;
   const answer = (cmd, b) => {
@@ -21,6 +38,19 @@ export function fakeUnit({ anyPattern = true, playing = false, silence = true } 
       if (!anyPattern || !b.length) return head;
       if (b[0] > 10) return [BAD_ARGUMENT];
       return [...head, unit.patterns[b[0]] ? 1 : 0, ...(unit.patterns[b[0]] ? [16, 16, 32, 16, 1, 1, 1, 1] : [0, 0, 0, 0, 0, 0, 0, 0]), 0x34, 0x02, 0x01, 0x10];
+    }
+    if (cmd === 0x70) {
+      const k = knobs[b.join('.')]; if (!k) return [NOT_AVAILABLE];
+      return [OK, ...w32(k.value), ...w32(k.low), ...w32(k.high), k.choice ? 1 : 0, ...z(k.label), ...z(k.text(k.value))];
+    }
+    if (cmd === 0x71) { const before = knobs[b.slice(0, 5).join('.')]?.value ?? 0, [r, k] = knobSet(b, 0); return k ? [r, ...w32(before), ...w32(k.value), ...z(k.text(k.value))] : [r]; }
+    if (cmd === 0x75 || cmd === 0x76) {
+      const set = cmd === 0x76, size = set ? 9 : 5, out = [OK, b[1]];
+      for (let i = 0; i < b[1]; ++i) {
+        const at = 2 + i * size, [r, k] = set ? knobSet(b, at) : [knobs[b.slice(at, at + 5).join('.')] ? OK : NOT_AVAILABLE, knobs[b.slice(at, at + 5).join('.')]];
+        out.push(r); if (k) out.push(...w32(k.value), ...(b[0] & 1 ? z(k.text(k.value)) : []));
+      }
+      return out;
     }
     if (cmd === 0x40) { unit.playing = b[0] !== 0; if (unit.playing) unit.sounding = true; return [OK]; }
     if (cmd === 0x53 && silence) {

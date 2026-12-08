@@ -246,14 +246,33 @@ export class Unit {
     const r = await this.jcp.knobGetMany(addrs.map(a => [a.t, a.l, a.page, a.screen, a.knob]));
     return Object.fromEntries(names.map((nm, i) => [nm, r[i].value === null ? `(${r[i].result})` : `${shown(addrs[i], r[i])} (${r[i].value}${twoWayAmount(addrs[i], r[i].value)})`]));
   }
-  /** Set named settings: {name: number | choice text}. Returns what the unit kept, as text. */
+  /** Set named settings: {name: number | choice text}. Returns what the unit kept, as text. A choice knob's range is
+   *  read from the unit first: firmware lines and products differ in how many choices some knobs have (CLOCK SOURCE
+   *  is OFF | USB/MIDI on 1.0, four positions on an FM-1 on 1.1), and the unit clamps a value past the end, which
+   *  can change what it means. Every value is checked before anything is written. */
   async set(values, track = 1, lane) {
-    const items = Object.entries(values).map(pair => {
-      const [nm, v] = filterAlias(...pair), a = this.address(nm, track, lane);
-      return { nm, a, item: [a.t, a.l, a.page, a.screen, a.knob, knobValue(nm, a, v)] };
-    });
+    const items = Object.entries(values).map(pair => { const [nm, v] = filterAlias(...pair); return { nm, v, a: this.address(nm, track, lane) }; });
+    for (const x of items) if (x.a.choice) x.a = await this.#asOnUnit(x.nm, x.a, x.v);
+    for (const x of items) {
+      try { x.item = [x.a.t, x.a.l, x.a.page, x.a.screen, x.a.knob, knobValue(x.nm, x.a, x.v)]; }
+      catch (e) {
+        const elsewhere = x.a.tableChoices?.filter(c => !x.a.choices.includes(c));
+        if (elsewhere?.length) e.message += ` on this unit (${elsewhere.join(', ')} ${elsewhere.length === 1 ? 'is' : 'are'} on other firmware)`;
+        throw e;
+      }
+    }
     const r = await this.jcp.knobSetMany(items.map(x => x.item));
     return Object.fromEntries(items.map((x, i) => [x.nm, r[i].value === null ? `(${r[i].result})` : `${shown(x.a, r[i])} (${r[i].value}${twoWayAmount(x.a, r[i].value)})${r[i].result === 'ok' ? '' : ` (${r[i].result})`}`]));
+  }
+  /** A choice knob as this unit has it (one KNOB_GET): the names table's list when the ranges agree, the list for the
+   *  unit's range from choices_by_high, or numbers only for a range the table does not know. */
+  async #asOnUnit(name, a, v) {
+    const k = await this.jcp.knobGet(a.t, a.l, a.page, a.screen, a.knob);
+    if (!k || (k.low === a.low && k.high === a.high)) return a;           // no knob there now: the write says so
+    const list = k.low === a.low ? a.choices_by_high?.[k.high] : undefined;
+    if (list?.length === k.high - k.low + 1) return { ...a, high: k.high, choices: list, tableChoices: a.choices };
+    if (typeof v === 'number' || /^-?\d+$/.test(String(v).trim())) return { ...a, low: k.low, high: k.high, choices: undefined };
+    throw new Error(`"${name}" on this unit is ${k.label} ${k.low}..${k.high} (now "${k.text}", ${k.value}), not the ${a.choices.join(' | ')} the names know: give a number from ${k.low} to ${k.high}`);
   }
 
   async soundList() {

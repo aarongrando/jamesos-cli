@@ -9,7 +9,7 @@
    {"name": "arp_on", "count": 1, "range": "BOOL", "min": 0, "max": 1, "default": 0, "bytes": 1},
    {"name": "poly_on", "count": 1, "range": "BOOL", "min": 0, "max": 1, "default": 1, "bytes": 1},
    {"name": "monitor", "count": 1, "range": "BOOL", "min": 0, "max": 1, "default": 0, "bytes": 1},
-   {"name": "midi_clock_in", "count": 1, "range": "BOOL", "min": 0, "max": 1, "default": 0, "bytes": 1},
+   {"name": "midi_clock_in", "count": 1, "range": "CLOCK", "min": 0, "max": 3, "default": 0, "bytes": 1},
    {"name": "midi_ch_t1", "count": 1, "range": "MIDI_CH", "min": 0, "max": 16, "default": 1, "bytes": 1},
    {"name": "midi_ch_t2", "count": 1, "range": "MIDI_CH", "min": 0, "max": 16, "default": 2, "bytes": 1},
    {"name": "midi_ch_t3", "count": 1, "range": "MIDI_CH", "min": 0, "max": 16, "default": 3, "bytes": 1},

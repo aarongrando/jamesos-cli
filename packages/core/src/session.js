@@ -4,6 +4,8 @@
 // session schema. Runs in Node and in the browser: the caller supplies the module's bytes and the schema.
 
 const SECTION = { global: 0, master: 1, tracks: 2, kit: 3 };
+const PATCH = ['source', 'target', 'amount', 'enabled'];
+const VOICE = ['glide_amount', 'glide_mode', 'amp_mode', 'lpg_gate'];
 
 export class SessionCodec {
   /** @param {BufferSource} wasmBytes dist/session-codec.wasm  @param {object} schema registry/session-schema */
@@ -50,13 +52,24 @@ export class SessionCodec {
     }
   }
 
+  #patches() { return this.x.jc_patches ? new Int16Array(this.x.memory.buffer, this.x.jc_patches(), this.x.jc_patch_values()) : null; }
+  #voices() { return this.x.jc_voice_extra ? new Uint8Array(this.x.memory.buffer, this.x.jc_voice_extra(), this.x.jc_voice_extra_bytes()) : null; }
+
   #snapshot(version, clamped) {
-    const tracks = [];
-    for (let t = 0; t < this.schema.tracks; ++t) tracks.push(this.#read('tracks', t));
+    // Kept outside the schema's fields: each track's two PATCH slots, and the three synth tracks' glide amount,
+    // glide mode, amp mode and LPG gate. A codec built before these were exported gives none of them.
+    const tracks = [], patch = this.#patches(), voice = this.#voices();
+    for (let t = 0; t < this.schema.tracks; ++t) {
+      const track = this.#read('tracks', t);
+      if (patch) track.patch = [0, 1].map(i => Object.fromEntries(PATCH.map((k, j) => [k, patch[(t * 2 + i) * 4 + j]])));
+      if (voice && t < 3) VOICE.forEach((k, j) => { track[k] = voice[t * 4 + j]; });
+      tracks.push(track);
+    }
     return {
       version,
       clamped,
-      global: this.#read('global', 0),
+      // usb_audio_full (1.1: USB AUDIO = FULL) is kept in a spare bit, outside the schema's fields
+      global: { ...this.#read('global', 0), usb_audio_full: this.x.jc_usb_audio_full?.() ?? 0 },
       master: this.#read('master', 0),
       tracks,
       kit: this.#read('kit', 0),
@@ -83,8 +96,14 @@ export class SessionCodec {
   encode(session) {
     this.x.jc_session_defaults();
     this.#write('global', 0, session.global ?? {});
+    this.x.jc_set_usb_audio_full?.(session.global?.usb_audio_full ? 1 : 0);
     this.#write('master', 0, session.master ?? {});
-    (session.tracks ?? []).forEach((t, i) => this.#write('tracks', i, t));
+    const patch = this.#patches(), voice = this.#voices();
+    (session.tracks ?? []).forEach((t, i) => {
+      this.#write('tracks', i, t);
+      if (patch) (t.patch ?? []).slice(0, 2).forEach((p, k) => PATCH.forEach((name, j) => { if (p?.[name] !== undefined) patch[(i * 2 + k) * 4 + j] = p[name]; }));
+      if (voice && i < 3) VOICE.forEach((name, j) => { if (t[name] !== undefined) voice[i * 4 + j] = t[name]; });
+    });
     this.#write('kit', 0, session.kit ?? {});
     if (session.pattern) new Uint8Array(this.x.memory.buffer, this.x.jc_pattern(), this.x.jc_pattern_bytes()).set(session.pattern);
     const n = this.x.jc_session_encode();

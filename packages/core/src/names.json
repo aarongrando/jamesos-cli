@@ -14545,12 +14545,25 @@
     "label": "CLOCK SOURCE",
     "title": "TEMPO",
     "low": 0,
-    "high": 1,
+    "high": 3,
     "choice": true,
     "choices": [
      "OFF",
-     "USB/MIDI"
-    ]
+     "CLOCK",
+     "CLK/PLAY",
+     "SEND"
+    ],
+    "choices_by_high": {
+     "1": [
+      "OFF",
+      "USB/MIDI"
+     ],
+     "2": [
+      "OFF",
+      "CLOCK",
+      "CLK/PLAY"
+     ]
+    }
    },
    "kit": {
     "page": 3,
@@ -14559,12 +14572,25 @@
     "label": "CLOCK SOURCE",
     "title": "TEMPO",
     "low": 0,
-    "high": 1,
+    "high": 3,
     "choice": true,
     "choices": [
      "OFF",
-     "USB/MIDI"
-    ]
+     "CLOCK",
+     "CLK/PLAY",
+     "SEND"
+    ],
+    "choices_by_high": {
+     "1": [
+      "OFF",
+      "USB/MIDI"
+     ],
+     "2": [
+      "OFF",
+      "CLOCK",
+      "CLK/PLAY"
+     ]
+    }
    }
   },
   "global.lfo.wave": {

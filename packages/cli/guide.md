@@ -52,6 +52,9 @@ one `song write` for the whole arrangement over many small calls.
   mixer; `lane.level` with `--track 4 --lane N` is one drum's level.
 - A value can be the knob's number, a choice's text (`lfo1.target="FILTER FREQUENCY"`) or the value as the screen
   shows it (`"LP 1.5K"`, `400ms`, `70%`, `"1 bar"`). A number outside the knob's range is refused, not clamped.
+  A choice is checked against the knob the instrument has, because firmware differs in a few lists:
+  `global.clock_source` is `OFF|USB/MIDI` on JamesOS 1.0 and `OFF|CLOCK|CLK/PLAY|SEND` on an FM-1 with later
+  firmware. A choice the instrument does not have is refused with the ones it has.
 - The filter is the one two-way knob: low-pass below (`LP 20` up to `LP 16K`), `OPEN` in the middle, high-pass
   above (`HP 20` up). Say which side and how far, any of these ways:
   - an amount: `filter.cutoff="LP 50%"` or `filter.lowpass=50%` (0% is just short of open, 100% is closed right

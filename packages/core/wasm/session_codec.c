@@ -31,5 +31,15 @@ int16_t *EXPORT(jc_values)(uint32_t section, uint32_t repeat)
     if (section >= BR_V17_FIELD_SECTIONS || repeat >= br_v17_sections[section].repeat) return 0;
     return br_v17_section_values(&session, section, repeat);
 }
+/* What the session keeps outside the field table. The two PATCH slots of each track: 4 tracks x 2 slots x
+ * (source, target, amount, enabled), 16-bit. The voice settings of the three synth tracks: 3 x (glide amount,
+ * glide mode, amp mode, LPG gate), bytes. */
+int16_t *EXPORT(jc_patches)(void) { return &session.patch[0][0][0]; }
+uint32_t EXPORT(jc_patch_values)(void) { return sizeof session.patch / sizeof session.patch[0][0][0]; }
+uint8_t *EXPORT(jc_voice_extra)(void) { return &session.voice_extra[0][0]; }
+uint32_t EXPORT(jc_voice_extra_bytes)(void) { return sizeof session.voice_extra; }
+/* USB AUDIO = FULL (1.1): a setting the session keeps outside the field table, in a spare bit */
+uint32_t EXPORT(jc_usb_audio_full)(void) { return session.usb_audio_full; }
+void EXPORT(jc_set_usb_audio_full)(uint32_t on) { session.usb_audio_full = on ? 1u : 0u; }
 uint8_t *EXPORT(jc_pattern)(void) { return session.pattern; }
 uint32_t EXPORT(jc_pattern_bytes)(void) { return BR_V17_PATTERN_BYTES; }
