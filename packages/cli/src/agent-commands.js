@@ -96,7 +96,8 @@ export function prepareAgentCommand(a) {
   if (command === 'names') return { offline: true, run: () => {
     const all = Object.entries(Unit.names()).filter(([k]) => !sub || k.includes(sub));
     const others = at => at.choices_by_high ? `  (other firmware: ${Object.entries(at.choices_by_high).map(([high, list]) => `${at.low}..${high} ${list.join('|')}`).join('; ')})` : '';
-    return out(all.map(([k, v]) => { const at = v.synth ?? v.kit; return `${k}  ${at.low}..${at.high}${at.choices ? '  ' + at.choices.join('|') + others(at) : at.texts ? `  "${at.texts[at.low]}" .. "${at.texts[at.high]}"` : ''}`; }).join('\n') || `no setting name contains "${sub}"`, Object.fromEntries(all.map(([k, v]) => [k, { scope: v.scope, ...(v.synth ?? v.kit), texts: undefined }])));
+    const note = v => v.note ? `  (${v.note})` : '';
+    return out(all.map(([k, v]) => { const at = v.synth ?? v.kit; return `${k}  ${at.low}..${at.high}${at.choices ? '  ' + at.choices.join('|') + others(at) : at.texts ? `  "${at.texts[at.low]}" .. "${at.texts[at.high]}"` : ''}${note(v)}`; }).join('\n') || `no setting name contains "${sub}"`, Object.fromEntries(all.map(([k, v]) => [k, { scope: v.scope, ...(v.note ? { note: v.note } : {}), ...(v.synth ?? v.kit), texts: undefined }])));
   } };
   if (command === 'summary') return { run: async u => { const s = await u.summary({ pattern }); return out(s, { summary: s }); } };
   if (command === 'status') return { run: async u => out(await u.status(), await u.jcp.state()) };

@@ -183,6 +183,27 @@ test('frames go out under 7D, and a frame under the ID before is still read', as
   assert.equal(decodeJcp(Uint8Array.from([0xf0, 0x7e, 0x4a, 0x43, 0x01, 0x00, 0x28, 0x19, 0x00, 0x00, 0x40, 0x68, 0xf7])), null);
 });
 
+// Later firmware (a WebAssembly build of it, JAMESOS_WASM_11): MONITOR moved to GLOBAL / FILTER knob 4 and USB AUDIO
+// took its place on TEMPO knob 4; each name finds its own knob, and undo and a snapshot keep each where it is.
+const WASM_11 = process.env.JAMESOS_WASM_11 ?? '';
+test('MONITOR and USB AUDIO against later firmware', { skip: !(WASM_11 && existsSync(WASM_11)) && 'no WebAssembly build of later firmware (JAMESOS_WASM_11)' }, async () => {
+  const u = await openUnit(`emu:${WASM_11}`, 'test');
+  const run = (...words) => prepareAgentCommand(cmd(...words)).run(u);
+  const knobs = async () => [(await u.jcp.knobGet(0, 0, 3, 2, 3)).value, (await u.jcp.knobGet(0, 0, 3, 1, 3)).value];   // TEMPO 4, FILTER 4
+  try {
+    assert.match(await run('set', 'global.usb_audio=FULL'), /^global\.usb_audio = FULL \(1\)$/);
+    assert.deepEqual(await knobs(), [1, 0]);
+    assert.match(await run('set', 'global.monitor=on'), /^global\.monitor = AVG \d+% MAX \d+% OVR \d+ \(1\)$/);
+    assert.deepEqual(await knobs(), [1, 1]);
+    const undo = await u.before({ kind: 'settings', names: ['global.monitor', 'global.usb_audio'] });
+    await run('set', 'global.monitor=OFF', 'global.usb_audio=MASTER'); assert.deepEqual(await knobs(), [0, 0]);
+    await u.revert(undo); assert.deepEqual(await knobs(), [1, 1]);
+    const snap = await u.snapshot(); assert.deepEqual(snap.named, { 'global.monitor': 1, 'global.usb_audio': 1 });
+    await run('set', 'global.monitor=OFF', 'global.usb_audio=MASTER');
+    await u.restore(snap); assert.deepEqual(await knobs(), [1, 1]);
+  } finally { u.close(); }
+});
+
 const WASM = process.env.JAMESOS_WASM ?? '';   // a WebAssembly build of the firmware (JamesOS: web/emu/build.sh)
 test('a session of commands against the firmware', { skip: !existsSync(WASM) && 'no WebAssembly build of the firmware' }, async () => {
   const u = await openUnit(`emu:${WASM}`, 'test');
@@ -245,9 +266,14 @@ test('a session of commands against the firmware', { skip: !existsSync(WASM) && 
     await u.restore(snap, { track: 1 });
     assert.match(await run('get', 'filter.cutoff', '--track', '1'), /\(40,/); assert.match(await run('get', 'filter.cutoff', '--track', '2'), /\(21,/);
     assert.match(await run('status'), /at step T1 \d+, T2 \d+, T3 \d+, drums \d+/);
+    // MONITOR is found by its knob's label (TEMPO knob 4 on this firmware); there is no USB AUDIO here, so it is refused
+    assert.deepEqual(snap.named, { 'global.monitor': 0 });
+    assert.match(await run('set', 'global.monitor=on'), /^global\.monitor = AVG \d+% MAX \d+% OVR \d+ \(1\)$/);
+    assert.match(await run('get', 'global.monitor'), /\(1\)$/);
+    await assert.rejects(run('set', 'global.usb_audio=FULL'), /"global\.usb_audio" \(USB AUDIO\) is not on this unit's firmware: TEMPO knob 4 is MONITOR/);
     await run('sound', 'load', 'DRAWBAR', '--track', '2'); await run('lane', 'write', '--track', '4', '--lane', '1', '1:x'); await run('song', 'write', '3x3'); await run('set', 'global.tempo=99'); await run('mute', 'T3');
     await u.restore(snap);
     const again = await u.snapshot();
-    for (const k of ['tracks', 'global', 'lanes', 'song', 'blocks', 'mix']) assert.deepEqual(again[k], snap[k], k);
+    for (const k of ['tracks', 'global', 'named', 'lanes', 'song', 'blocks', 'mix']) assert.deepEqual(again[k], snap[k], k);
   } finally { u.close(); }
 });

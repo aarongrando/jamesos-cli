@@ -55,6 +55,10 @@ one `song write` for the whole arrangement over many small calls.
   A choice is checked against the knob the instrument has, because firmware differs in a few lists:
   `global.clock_source` is `OFF|USB/MIDI` on JamesOS 1.0 and `OFF|CLOCK|CLK/PLAY|SEND` on an FM-1 with later
   firmware. A choice the instrument does not have is refused with the ones it has.
+- `global.monitor` (`OFF|ON`) shows the CPU load on the screen; read back, ON is the load itself (`AVG 17% MAX 37%
+  OVR 0`). `global.usb_audio` (`MASTER|FULL`) is what a computer records over USB: after the MASTER knob, or before
+  it. Later firmware moved MONITOR and put USB AUDIO in its old place, so both are found by the label of the knob
+  the instrument has. JamesOS 1.0 has no USB AUDIO, and `global.usb_audio` is refused there.
 - The filter is the one two-way knob: low-pass below (`LP 20` up to `LP 16K`), `OPEN` in the middle, high-pass
   above (`HP 20` up). Say which side and how far, any of these ways:
   - an amount: `filter.cutoff="LP 50%"` or `filter.lowpass=50%` (0% is just short of open, 100% is closed right

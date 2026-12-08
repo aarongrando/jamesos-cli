@@ -19654,6 +19654,90 @@
      "127": "100%"
     }
    }
+  },
+  "global.monitor": {
+   "scope": "global",
+   "unit": "none",
+   "note": "the CPU load on the screen, read back as the load; TEMPO knob 4 on JamesOS 1.0, GLOBAL / FILTER knob 4 on later firmware",
+   "synth": {
+    "page": 3,
+    "screen": 2,
+    "knob": 3,
+    "label": "MONITOR",
+    "title": "TEMPO",
+    "low": 0,
+    "high": 1,
+    "choice": true,
+    "choices": [
+     "OFF",
+     "ON"
+    ],
+    "find": "label",
+    "elsewhere": [
+     {
+      "screen": 1,
+      "knob": 3,
+      "title": "GLOBAL / FILTER"
+     }
+    ]
+   },
+   "kit": {
+    "page": 3,
+    "screen": 2,
+    "knob": 3,
+    "label": "MONITOR",
+    "title": "TEMPO",
+    "low": 0,
+    "high": 1,
+    "choice": true,
+    "choices": [
+     "OFF",
+     "ON"
+    ],
+    "find": "label",
+    "elsewhere": [
+     {
+      "screen": 1,
+      "knob": 3,
+      "title": "GLOBAL / FILTER"
+     }
+    ]
+   }
+  },
+  "global.usb_audio": {
+   "scope": "global",
+   "unit": "none",
+   "note": "what a computer records over USB: MASTER after the MASTER knob, FULL before it; later firmware only, on TEMPO knob 4, where JamesOS 1.0 has MONITOR",
+   "synth": {
+    "page": 3,
+    "screen": 2,
+    "knob": 3,
+    "label": "USB AUDIO",
+    "title": "TEMPO",
+    "low": 0,
+    "high": 1,
+    "choice": true,
+    "choices": [
+     "MASTER",
+     "FULL"
+    ],
+    "find": "label"
+   },
+   "kit": {
+    "page": 3,
+    "screen": 2,
+    "knob": 3,
+    "label": "USB AUDIO",
+    "title": "TEMPO",
+    "low": 0,
+    "high": 1,
+    "choice": true,
+    "choices": [
+     "MASTER",
+     "FULL"
+    ],
+    "find": "label"
+   }
   }
  }
 }

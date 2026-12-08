@@ -51,6 +51,9 @@ function reading(text) {
 }
 // The mixer's knobs are placed by position: their text comes from the table (the unit words one drum level oddly).
 const shown = (a, r) => a.by && a.texts?.[r.value] !== undefined ? a.texts[r.value] : r.text;
+/** The `code` of the error a name found by its label gives on a unit whose firmware has no such knob. */
+export const NOT_ON_UNIT = 'not on this unit';
+const foundByLabel = n => (n.synth ?? n.kit)?.find === 'label';
 const squash = t => String(t).toUpperCase().replace(/\s+/g, '');
 // A two-way filter knob: low-pass below, OPEN in the middle, high-pass above. Its two halves are named, so a value
 // can be an amount of one of them ("LP 50%": 0% just below open, 100% fully closed down; "HP 50%" the same upward)
@@ -239,10 +242,24 @@ export class Unit {
     return { t, l, ...at, global };
   }
   static names() { return NAMES; }
+  /** address(), on this unit. A name found by its label (`find: 'label'`: MONITOR and USB AUDIO, which firmware lines
+   *  keep in different places on MIX, one in the other's old place) is looked for with KNOB_GET at its place, then at
+   *  its places on other firmware (`elsewhere`), and refused when the unit has it nowhere. Other names: address(). */
+  async addressOnUnit(name, track = 1, lane) { return (await this.#found(name, this.address(name, track, lane))).a; }
+  async #found(name, a) {
+    if (a.find !== 'label') return { a };
+    const seen = [];
+    for (const p of [a, ...(a.elsewhere ?? []).map(e => ({ ...a, ...e }))]) {
+      const k = await this.jcp.knobGet(p.t, p.l, p.page, p.screen, p.knob);
+      if (k?.label === a.label) return { a: p, k };
+      seen.push(`${p.title} knob ${p.knob + 1} is ${k?.label || 'empty'}`);
+    }
+    throw Object.assign(new Error(`"${name}" (${a.label}) is not on this unit's firmware: ${seen.join('; ')}`), { code: NOT_ON_UNIT });
+  }
 
   /** Read named settings: {name: text}. */
   async get(names, track = 1, lane) {
-    const addrs = names.map(nm => this.address(nm, track, lane));
+    const addrs = []; for (const nm of names) addrs.push(await this.addressOnUnit(nm, track, lane));
     const r = await this.jcp.knobGetMany(addrs.map(a => [a.t, a.l, a.page, a.screen, a.knob]));
     return Object.fromEntries(names.map((nm, i) => [nm, r[i].value === null ? `(${r[i].result})` : `${shown(addrs[i], r[i])} (${r[i].value}${twoWayAmount(addrs[i], r[i].value)})`]));
   }
@@ -252,7 +269,7 @@ export class Unit {
    *  can change what it means. Every value is checked before anything is written. */
   async set(values, track = 1, lane) {
     const items = Object.entries(values).map(pair => { const [nm, v] = filterAlias(...pair); return { nm, v, a: this.address(nm, track, lane) }; });
-    for (const x of items) if (x.a.choice) x.a = await this.#asOnUnit(x.nm, x.a, x.v);
+    for (const x of items) { const f = await this.#found(x.nm, x.a); x.a = f.a; if (x.a.choice) x.a = await this.#asOnUnit(x.nm, x.a, x.v, f.k); }
     for (const x of items) {
       try { x.item = [x.a.t, x.a.l, x.a.page, x.a.screen, x.a.knob, knobValue(x.nm, x.a, x.v)]; }
       catch (e) {
@@ -264,10 +281,10 @@ export class Unit {
     const r = await this.jcp.knobSetMany(items.map(x => x.item));
     return Object.fromEntries(items.map((x, i) => [x.nm, r[i].value === null ? `(${r[i].result})` : `${shown(x.a, r[i])} (${r[i].value}${twoWayAmount(x.a, r[i].value)})${r[i].result === 'ok' ? '' : ` (${r[i].result})`}`]));
   }
-  /** A choice knob as this unit has it (one KNOB_GET): the names table's list when the ranges agree, the list for the
-   *  unit's range from choices_by_high, or numbers only for a range the table does not know. */
-  async #asOnUnit(name, a, v) {
-    const k = await this.jcp.knobGet(a.t, a.l, a.page, a.screen, a.knob);
+  /** A choice knob as this unit has it (one KNOB_GET, unless `known` is that knob's): the names table's list when the
+   *  ranges agree, the list for the unit's range from choices_by_high, or numbers only for a range the table does not know. */
+  async #asOnUnit(name, a, v, known) {
+    const k = known ?? await this.jcp.knobGet(a.t, a.l, a.page, a.screen, a.knob);
     if (!k || (k.low === a.low && k.high === a.high)) return a;           // no knob there now: the write says so
     const list = k.low === a.low ? a.choices_by_high?.[k.high] : undefined;
     if (list?.length === k.high - k.low + 1) return { ...a, high: k.high, choices: list, tableChoices: a.choices };
@@ -473,8 +490,18 @@ export class Unit {
     const top = cutoff + parts.reduce((n, x) => n + x[1], 0);
     return parts.length && top > 62 ? `note: track ${track}'s filter is at ${cutoff} (${v['filter.cutoff'].text}) and modulation can add ${parts.map(x => x[0]).join(', ')}: up to ${top}, past fully open (62) into high-pass. Keep the sum at or below 62.` : null;
   }
+  /** The named shared settings as knob items, except those found by their label: a snapshot keeps those by name
+   *  (`named`), so one taken on one firmware line never writes into another knob on another line. */
   globalAddresses() {
-    return Object.entries(NAMES).filter(([, n]) => n.scope === 'global').map(([name]) => { const a = this.address(name, 1); return [a.t, a.l, a.page, a.screen, a.knob]; });
+    return Object.entries(NAMES).filter(([, n]) => n.scope === 'global' && !foundByLabel(n)).map(([name]) => { const a = this.address(name, 1); return [a.t, a.l, a.page, a.screen, a.knob]; });
+  }
+  async #named() {
+    const out = {};
+    for (const [name, n] of Object.entries(NAMES)) if (n.scope === 'global' && foundByLabel(n)) {
+      try { out[name] = (await this.#found(name, this.address(name, 1))).k.value; }
+      catch (e) { if (e.code !== NOT_ON_UNIT) throw e; }               // this unit's firmware has no such knob
+    }
+    return out;
   }
   async #values(addresses) {
     const r = await this.jcp.knobGetMany(addresses, { text: false });
@@ -489,7 +516,10 @@ export class Unit {
    *  {kind: 'lane', track, lane} | {kind: 'song'} | {kind: 'mix'}. The result goes to revert(). */
   async before(change) {
     const pattern = (await this.jcp.patternInfo().catch(() => ({ active: 0 }))).active;
-    if (change.kind === 'settings') return { kind: 'settings', items: await this.#values(change.names.map(nm => { const a = this.address(nm, change.track ?? 1, change.lane); return [a.t, a.l, a.page, a.screen, a.knob]; })) };
+    if (change.kind === 'settings') {
+      const at = []; for (const nm of change.names) { const a = await this.addressOnUnit(nm, change.track ?? 1, change.lane); at.push([a.t, a.l, a.page, a.screen, a.knob]); }
+      return { kind: 'settings', items: await this.#values(at) };
+    }
     if (change.kind === 'sound') { const [t] = where(change.track); return { kind: 'sound', load: true, track: change.track, engine: await this.engine(change.track), items: await this.#values(this.soundAddresses(change.track)) }; }
     if (change.kind === 'lane') { const [t, l] = where(change.track, change.lane), k = t < 3 ? t : 3 + l; return { kind: 'lane', pattern: change.pattern ? change.pattern - 1 : pattern, k, steps: await this.#lane(k, change.pattern) }; }
     if (change.kind === 'song') { const { song, blocks } = await this.songRead(); return { kind: 'song', song, blocks }; }
@@ -546,13 +576,16 @@ export class Unit {
     const lanes = []; for (let k = 0; k < 7; ++k) lanes.push(await this.#lane(k));
     const { song, blocks } = await this.songRead();
     return { format: 'jamesos-snapshot', version: 1, unit: this.hello.identity, taken: new Date().toISOString(), pattern, tracks,
-      global: await this.#values(this.globalAddresses()), lanes, song, blocks, mix: await this.jcp.mix(), drums: (await this.drumLanes()).map(l => l.name) };
+      global: await this.#values(this.globalAddresses()), named: await this.#named(), lanes, song, blocks, mix: await this.jcp.mix(), drums: (await this.drumLanes()).map(l => l.name) };
   }
   async restore(snap, { track } = {}) {
     if (snap?.format !== 'jamesos-snapshot') throw new Error('not a jamesos snapshot file');
     if (track) return [await this.revert({ kind: 'sound', ...snap.tracks.find(t => t.track === track) })];      // one track's sound and settings only
     const done = [];
     await this.jcp.knobSetMany(snap.global, { text: false });
+    for (const [name, v] of Object.entries(snap.named ?? {})) {      // by name: found by label on this unit, if it has it
+      try { await this.set({ [name]: v }); } catch (e) { done.push(`${name} NOT restored: ${e.message}`); }
+    }
     for (const t of snap.tracks) done.push(await this.revert({ kind: 'sound', ...t }));
     if (snap.drums?.some(Boolean)) {                                 // the drum lanes' sounds, where the firmware can set them
       const now = (await this.drumLanes()).map(l => l.name);

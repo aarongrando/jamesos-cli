@@ -5,6 +5,8 @@
 // Two knobs answer KNOB_GET / KNOB_SET / KNOB_GET_MANY / KNOB_SET_MANY: TEMPO's BPM (60..240) and CLOCK SOURCE, whose
 // range is `clockHigh` (1 as on 1.0: OFF | USB/MIDI; 2 an SMK-37 Pro on 1.1; 3 an FM-1 on 1.1). A value past the
 // end is clamped, as the firmware does, and answered NOT_ALLOWED. `unit.knob(key)` reads one, key 't.l.page.screen.knob'.
+// MONITOR and USB AUDIO follow `line` (default from clockHigh): on '1.0' MONITOR is TEMPO knob 3 (zero-based) and
+// GLOBAL / FILTER knob 3 is empty; on '1.1' MONITOR is GLOBAL / FILTER knob 3 and USB AUDIO is TEMPO knob 3.
 import { encodeJcp, decodeJcp } from '../src/jcp.js';
 
 const OK = 0, BAD_LENGTH = 2, BAD_ARGUMENT = 3, BUSY = 6, PLAYER_ACTIVE = 7, NOT_ALLOWED = 8, NOT_AVAILABLE = 9, FULL = 11;
@@ -12,13 +14,16 @@ const w32 = v => [v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24 & 255], z = text
 const CLOCK_TEXTS = { 1: ['OFF', 'USB/MIDI'], 2: ['OFF', 'CLOCK', 'CLK/PLAY'], 3: ['OFF', 'CLOCK', 'CLK/PLAY', 'SEND'] };
 const blank = () => Array.from({ length: 7 }, () => Array.from({ length: 64 }, () => [0, 60, 100, 16, 0, 0, 0, 0, 0, 0]));
 
-export function fakeUnit({ anyPattern = true, playing = false, silence = true, clockHigh = 3 } = {}) {
+export function fakeUnit({ anyPattern = true, playing = false, silence = true, clockHigh = 3, line = clockHigh > 1 ? '1.1' : '1.0' } = {}) {
   const unit = { patterns: Array.from({ length: 11 }, () => null), active: 0, playing, log: [], busy: 0, full: false, listener: null, sounding: true, handsOn: false };
   const clockTexts = CLOCK_TEXTS[clockHigh] ?? Array.from({ length: clockHigh + 1 }, (_, i) => i ? `MODE ${i}` : 'OFF');
   const knobs = {
     '0.0.3.2.0': { value: 120, low: 60, high: 240, choice: false, label: 'BPM', text: v => String(v) },
     '0.0.3.2.2': { value: 0, low: 0, high: clockHigh, choice: true, label: 'CLOCK SOURCE', text: v => clockTexts[v] },
   };
+  const monitor = { value: 0, low: 0, high: 1, choice: true, label: 'MONITOR', text: v => v ? 'AVG 17% MAX 37% OVR 0' : 'OFF' };
+  if (line === '1.1') Object.assign(knobs, { '0.0.3.1.3': monitor, '0.0.3.2.3': { value: 0, low: 0, high: 1, choice: true, label: 'USB AUDIO', text: v => ['MASTER', 'FULL'][v] } });
+  else knobs['0.0.3.2.3'] = monitor;
   unit.knob = key => knobs[key];
   const knobSet = (b, at) => {                                    // [result, kept] for the address and value at b[at]
     const k = knobs[b.slice(at, at + 5).join('.')]; if (!k) return [NOT_AVAILABLE];
